@@ -356,19 +356,19 @@ namespace Vurst
         }
         void BindGizmo(VisualElement viewport)
         {
-            var tools=new VisualElement();tools.AddToClassList("gizmo-tools");
+            var tools=SceneNavigationButton.Toolbar(viewport);
             var modes=new System.Collections.Generic.List<Button>();
             void Mode(int mode){_gizmoMode=mode;for(int i=0;i<modes.Count;i++)modes[i].EnableInClassList("selected",i==mode);}
             var rotate=IconButton("ic_system_rotate-counterclockwise_01","回転 (E)",()=>Mode(0));
-            rotate.name="scene-rotate";
+            rotate.name="scene-rotate";SceneNavigationButton.Style(rotate,"回転 E");
             var hand=SceneNavigationButton.Create(false,"手のひら Q",()=>Mode(1));hand.name="scene-hand";
-            var zoom=IconButton("ic_system_eye_01","拡大縮小",()=>Mode(2));zoom.name="scene-zoom";
+            var zoom=IconButton("ic_system_eye_01","拡大縮小",()=>Mode(2));zoom.name="scene-zoom";SceneNavigationButton.Style(zoom,"ズーム");
             modes.Add(rotate);modes.Add(hand);modes.Add(zoom);
             // Hand first, as in the Scene toolbar. Frame is a command, not a mode or reset.
-            tools.Add(hand);tools.Add(rotate);tools.Add(zoom);
+            tools.Add(hand);tools.Add(rotate);tools.Add(zoom);SceneNavigationButton.Separator(tools);
             var frame=SceneNavigationButton.Create(true,"フォーカス F",FrameAvatar);frame.name="scene-frame";tools.Add(frame);
             var reset=IconButton("ic_system_rotate-counterclockwise_01","リセット",()=>Edit(()=>{_camera.ResetPose();SyncCameraFields();}));
-            reset.name="scene-reset";tools.Add(reset);
+            reset.name="scene-reset";SceneNavigationButton.Style(reset);tools.Add(reset);
             _setVirtualGizmoMode=Mode;Mode(1);viewport.Add(tools);viewport.focusable=true;
             _orientation=new SceneOrientationGizmo(()=>_camera.Rotation,
                 angles=>Edit(()=>{_camera.Pitch=angles.x;_camera.Yaw=angles.y;_camera.Roll=0;SyncCameraFields();}),

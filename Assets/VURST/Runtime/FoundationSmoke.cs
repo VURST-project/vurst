@@ -145,10 +145,10 @@ namespace Vurst
                 ev.target=keyTarget;keyTarget.SendEvent(ev);
             }
             Key(KeyCode.E);
-            if(!physical.Query<Button>(className:"physical-gizmo-mode").ToList()[1].ClassListContains("selected"))
+            if(!physical.Q<Button>("calibration-rotate").ClassListContains("selected"))
             {Fail("Physical E shortcut failed.");yield break;}
             Key(KeyCode.W);
-            if(!physical.Query<Button>(className:"physical-gizmo-mode").ToList()[0].ClassListContains("selected"))
+            if(!physical.Q<Button>("calibration-move").ClassListContains("selected"))
             {Fail("Physical W shortcut failed.");yield break;}
             Key(KeyCode.Z,EventModifiers.Control);
             if(Mathf.Abs(fovH.value-priorFov)>.01f){Fail("Ctrl+Z shortcut failed.");yield break;}
@@ -228,6 +228,23 @@ namespace Vurst
             Debug.Log("VURST_SCENE_QE_PASS: right-button dispatch in both projections, Q/E input state, world up/down, release");
             var sceneAxes=keyTarget.Q<SceneOrientationGizmo>("scene-orientation-gizmo");
             if(sceneAxes==null){Fail("Scene orientation widget missing.");yield break;}
+            bool OverlayFits(VisualElement view,SceneOrientationGizmo axes)
+            {
+                var bar=view.Q("scene-tool-bar");
+                if(bar==null||axes.Q<Button>("scene-projection-toggle")==null)return false;
+                var b=bar.worldBound;var a=axes.worldBound;var v=view.worldBound;
+                return b.xMin>=v.xMin&&b.yMin>=v.yMin&&b.xMax<=a.xMin+1&&b.yMax<=v.yMax&&
+                    a.xMax<=v.xMax+1&&a.yMax<=v.yMax+1;
+            }
+            if(!OverlayFits(keyTarget,sceneAxes)){Fail("Scene toolbar overlaps or clips orientation gizmo.");yield break;}
+            for(int i=0;i<6;i++)if(sceneAxes.HitAxis(sceneAxes.Endpoint(i))!=i)
+            {Fail("Scene direction axis hit target is ambiguous.");yield break;}
+
+            float originalYaw=rig.Yaw,originalPitch=rig.Pitch;
+            rig.Yaw=45;rig.Pitch=0;sceneAxes.Refresh();
+            for(int i=0;i<6;i++)if(sceneAxes.HitAxis(sceneAxes.Endpoint(i))!=i)
+            {Fail("Overlapping projected axes cannot be selected.");yield break;}
+            rig.Yaw=originalYaw;rig.Pitch=originalPitch;sceneAxes.Refresh();
             sceneAxes.SelectAxis(0);sceneAxes.ToggleProjection();
             if(!rig.Orthographic||Quaternion.Angle(rig.Rotation,Quaternion.Euler(0,-90,0))>.01f||
                 !studio.UndoEdit()||rig.Orthographic||!studio.UndoEdit())
@@ -237,7 +254,7 @@ namespace Vurst
             var originalCalibratedPosition=comparison.ComparisonCamera.transform.position;
             var originalViewRotation=comparison.ViewRotation;
             keyTarget=physical;keyTarget.Focus();yield return null;Key(KeyCode.Q);
-            if(!physical.Query<Button>(className:"physical-gizmo-mode").ToList()[2].ClassListContains("selected"))
+            if(!physical.Q<Button>("calibration-hand").ClassListContains("selected"))
             {Fail("Calibration Q did not choose hand navigation.");yield break;}
             Key(KeyCode.F);
             for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
@@ -246,6 +263,10 @@ namespace Vurst
             {Fail("Calibration focus altered the placed camera or viewing angle.");yield break;}
             var calibrationAxes=physical.Q<SceneOrientationGizmo>("scene-orientation-gizmo");
             if(calibrationAxes==null){Fail("Calibration orientation widget missing.");yield break;}
+            if(!OverlayFits(physical,calibrationAxes)){Fail("Calibration toolbar overlaps or clips orientation gizmo.");yield break;}
+            for(int i=0;i<6;i++)if(calibrationAxes.HitAxis(calibrationAxes.Endpoint(i))!=i)
+            {Fail("Calibration direction axis hit target is ambiguous.");yield break;}
+
             if(physical.Q<Button>("calibration-hand")?.Q<Label>()==null||physical.Q<Button>("calibration-frame")?.Q<Label>()==null)
             {Fail("Calibration hand/frame labels missing.");yield break;}
             calibrationAxes.SelectAxis(1);calibrationAxes.ToggleProjection();
@@ -257,6 +278,34 @@ namespace Vurst
                 comparison.ComparisonCamera.orthographic||rig.Orthographic)
             {Fail("Calibration orientation widget altered another camera.");yield break;}
             comparison.ResetView();
+            Debug.Log("VURST_SCENE_OVERLAY_PASS: shared toolbar layout, clear projection command, six direction hit targets");
+            // Optional visual proof from synthetic scene only, before any user model is loaded.
+            var previewArgs=Environment.GetCommandLineArgs();
+            int overlayPreviewIndex=Array.IndexOf(previewArgs,"-vurst-overlay-preview-dir");
+            if(overlayPreviewIndex>=0&&overlayPreviewIndex+1<previewArgs.Length)
+            {
+                string dir=previewArgs[overlayPreviewIndex+1];System.IO.Directory.CreateDirectory(dir);
+                var overlayMarker=GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                overlayMarker.transform.position=new Vector3(0,.9f,0);
+                overlayMarker.transform.localScale=new Vector3(.66f,.85f,.5f);
+                for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
+                // Batch-mode back buffers are not presented; render the actual UI panel to a local RT.
+                var panelSettings=ui.panelSettings;var originalTarget=panelSettings.targetTexture;
+                var target=new RenderTexture(Screen.width,Screen.height,0,RenderTextureFormat.ARGB32);target.Create();
+                panelSettings.targetTexture=target;
+                void CaptureOverlay(string name){
+                    var oldTarget=RenderTexture.active;RenderTexture.active=target;
+                    var image=new Texture2D(target.width,target.height,TextureFormat.RGBA32,false);
+                    image.ReadPixels(new Rect(0,0,target.width,target.height),0,0);image.Apply();RenderTexture.active=oldTarget;
+                    System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir,name),image.EncodeToPNG());Destroy(image);
+                }
+                for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
+                CaptureOverlay("calibration.png");studio.SelectTab(0);
+                for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
+                CaptureOverlay("scene.png");panelSettings.targetTexture=originalTarget;
+                Destroy(target);Destroy(overlayMarker);
+                yield return null;
+            }
             studio.SelectTab(2);
             Debug.Log("VURST_SCENE_NAVIGATION_PASS: fixed-position look, normalized flight, acceleration, Q/F, axis snap, projection, independent calibration");
 

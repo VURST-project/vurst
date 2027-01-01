@@ -90,8 +90,12 @@ namespace Vurst.Editor
         }
         public static void BuildWindows()
         {
+            string output="Build/VURST.exe";
+            var args=Environment.GetCommandLineArgs();
+            int index=Array.IndexOf(args,"-vurst-build-path");
+            if(index>=0&&index+1<args.Length)output=args[index+1];
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
-                scenes = new[] { Scene }, locationPathName = "Build/VURST.exe",
+                scenes = new[] { Scene }, locationPathName = output,
                 target = BuildTarget.StandaloneWindows64, options = BuildOptions.Development
             });
             if (report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded)

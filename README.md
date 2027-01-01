@@ -1,4 +1,6 @@
 # VURST
+
+<img src="brand/icon.png" width="96" alt="VURST logo">
 A Windows-first VRM avatar studio for webcam-driven streaming and OBS.
 ## Foundation
 Unity 6000.3.6f1, URP, UI Toolkit, UniVRM 0.131.5 and KlakSpout 2.0.6. Open the project using Unity Hub, open Assets/VURST/Scenes/Studio.unity, then enter Play Mode. Choose a local VRM file (VRM 1.0 or migration from 0.x), adjust the camera and background, and optionally enable microphone LipSync and Spout.

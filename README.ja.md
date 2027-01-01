@@ -1,4 +1,6 @@
 # VURST
+
+<img src="brand/icon.png" width="96" alt="VURST logo">
 Windows向けVRMアバタースタジオ。Unity 6000.3.6f1、URP、UI Toolkit、UniVRM 0.131.5、KlakSpout 2.0.6。
 ## 土台
 Unity Hubで開き、Assets/VURST/Scenes/Studio.unityをPlay Modeで起動する。ローカルのVRMを読み込み、カメラ・背景を調整する。マイク音量LipSync・Spoutは利用者が有効化したときだけ動く。操作UIはSpout映像に含まない。

@@ -58,7 +58,7 @@ The SDK is a dependency boundary, not a process boundary. Start with trusted, ex
 
 ## Repository strategy (proposal)
 
-1. Start with the verified Unity project in the private VURST repository.
+1. Start with the verified Unity project in the public VURST repository.
 2. Extract a versioned UPM Package for the SDK (e.g. com.vurst.plugin-sdk) once the first two real providers define a minimal reusable contract. Split SDK into a separate repository if independent distribution is desired.
 3. Move built-in Camera, Video/Spout, Audio and Sensing providers behind SDK contracts incrementally; official providers can become separate UPM repositories when independently releasable.
 4. NDI, post effects and third-party plugins follow once the host and SDK lifecycle is validated. Keep personal avatars, camera recordings, keys and generated models out of every repository.

@@ -13,3 +13,6 @@ Build using Unity batch mode and the Vurst.Editor.StudioBootstrap.BuildWindows m
 
 ## Architecture
 See [target plugin architecture](docs/architecture.md) for the proposed SDK, service and driver boundaries.
+
+## License
+VURST-owned source and documentation are MIT licensed. See [LICENSE.md](LICENSE.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

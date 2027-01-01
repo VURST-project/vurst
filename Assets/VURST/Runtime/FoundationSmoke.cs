@@ -169,6 +169,52 @@ namespace Vurst
             if(studio.UndoEdit(true)){Fail("Redo branch was not cleared after fresh edit.");yield break;}
             studio.SelectTab(2);
             Debug.Log("VURST_EDIT_HISTORY_PASS: field undo/redo, grouped drag, redo invalidation");
+            // Flight rotates around the camera, not the orbit target, and diagonal input is normalized.
+            var flightPosition=rig.Position;var flightRotation=rig.Rotation;
+            rig.Look(new Vector2(90,20));
+            if(Vector3.Distance(flightPosition,rig.Position)>.001f||Quaternion.Angle(flightRotation,rig.Rotation)<5)
+            {Fail("Free look moved the camera or did not rotate.");yield break;}
+            var travel=SceneFlythrough.Movement(rig.Rotation,new Vector3(1,1,1),2,.05f,false);
+            var fast=SceneFlythrough.Movement(rig.Rotation,new Vector3(1,1,1),2,.05f,true);
+            rig.Translate(travel);
+            if(Mathf.Abs(travel.magnitude-.1f)>.001f||Mathf.Abs(fast.magnitude-.3f)>.001f||
+                Vector3.Distance(rig.Position,flightPosition+travel)>.001f)
+            {Fail("Flythrough translation normalization or acceleration failed.");yield break;}
+            rig.ResetPose();
+            studio.SelectTab(0);keyTarget=root.Q(className:"viewport");keyTarget.Focus();yield return null;
+            rig.Pan(new Vector2(140,100));Key(KeyCode.F);
+            if(Vector3.Distance(rig.Focus,new Vector3(0,.92f,0))>.001f)
+            {Fail("Scene F did not frame the avatar reference.");yield break;}
+            var sceneAxes=keyTarget.Q<SceneOrientationGizmo>("scene-orientation-gizmo");
+            if(sceneAxes==null){Fail("Scene orientation widget missing.");yield break;}
+            sceneAxes.SelectAxis(0);sceneAxes.ToggleProjection();
+            if(!rig.Orthographic||Quaternion.Angle(rig.Rotation,Quaternion.Euler(0,-90,0))>.01f||
+                !studio.UndoEdit()||rig.Orthographic||!studio.UndoEdit())
+            {Fail("Scene axis snap, projection or undo failed.");yield break;}
+            rig.ResetPose();
+            studio.SelectTab(3);yield return null;
+            var originalCalibratedPosition=comparison.ComparisonCamera.transform.position;
+            var originalViewRotation=comparison.ViewRotation;
+            keyTarget=physical;keyTarget.Focus();yield return null;Key(KeyCode.Q);
+            if(!physical.Query<Button>(className:"physical-gizmo-mode").ToList()[2].ClassListContains("selected"))
+            {Fail("Calibration Q did not choose hand navigation.");yield break;}
+            Key(KeyCode.F);
+            for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
+            if(Vector3.Distance(originalCalibratedPosition,comparison.ComparisonCamera.transform.position)>.001f||
+                Quaternion.Angle(originalViewRotation,comparison.ViewRotation)>.001f)
+            {Fail("Calibration focus altered the placed camera or viewing angle.");yield break;}
+            var calibrationAxes=physical.Q<SceneOrientationGizmo>("scene-orientation-gizmo");
+            if(calibrationAxes==null){Fail("Calibration orientation widget missing.");yield break;}
+            calibrationAxes.SelectAxis(1);calibrationAxes.ToggleProjection();
+            for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
+            if(Quaternion.Angle(comparison.ViewRotation,Quaternion.Euler(90,0,0))>.01f||
+                Vector3.Distance(originalCalibratedPosition,comparison.ComparisonCamera.transform.position)>.001f||
+                comparison.ComparisonCamera.orthographic||rig.Orthographic)
+            {Fail("Calibration orientation widget altered another camera.");yield break;}
+            comparison.ResetView();
+            studio.SelectTab(2);
+            Debug.Log("VURST_SCENE_NAVIGATION_PASS: fixed-position look, normalized flight, acceleration, Q/F, axis snap, projection, independent calibration");
+
             var knownCamera=new Vector3(.1f,1.6f,.7f);
             var knownRotation=Quaternion.Euler(-9,180,0);
             var eye1=new Vector3(-.035f,1.5f,0);var eye2=new Vector3(.035f,1.5f,0);

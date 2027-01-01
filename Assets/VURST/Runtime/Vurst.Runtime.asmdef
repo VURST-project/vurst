@@ -9,7 +9,8 @@
     "Unity.RenderPipelines.Core.Runtime",
     "Vurst.PluginSdk",
     "Vurst.Audio",
-    "Vurst.Camera"
+    "Vurst.Camera",
+    "Unity.InputSystem"
   ],
   "autoReferenced": true
 }

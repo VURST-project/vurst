@@ -27,8 +27,14 @@ namespace Vurst
         float _inputAspect;
         readonly UniversalRenderPipeline.SingleCameraRequest _request;
         readonly VisualElement _overlay;
+        readonly SceneOrientationGizmo _orientation;
+        bool _viewOrthographic;
         readonly Button[] _modeButtons=new Button[3];
         int _mode, _pointer=-1, _dragMode, _axis=-1;
+        readonly SceneFlythrough _flight=new();
+        internal bool Flying=>_flight.Active;
+        internal Vector3 ViewPosition=>_viewCamera.transform.position;
+        internal Quaternion ViewRotation=>_viewCamera.transform.rotation;
         Vector2 _lastPointer, _rotationTangent;
         float _rotationDegreesPerPixel;
         bool _active, _disposed;
@@ -123,6 +129,10 @@ namespace Vurst
             hint.style.color=new Color(.65f,.73f,.84f);
             hint.style.fontSize=12;
             Element.Add(hint);
+            _orientation=new SceneOrientationGizmo(()=>_viewCamera.transform.rotation,
+                angles=>{_viewPitch=angles.x;_viewYaw=angles.y;Refresh();},
+                ()=>_viewOrthographic,()=>{_viewOrthographic=!_viewOrthographic;Refresh();});
+            Element.Add(_orientation);
             SetMode(0);
             BindPointerEvents();
             Element.RegisterCallback<GeometryChangedEvent>(_=>Refresh());
@@ -149,16 +159,12 @@ namespace Vurst
                 if(!_viewTexture.IsCreated())_viewTexture.Create();
                 Refresh();
             }
-            else if(_pointer>=0)
-            {
-                if(Element.HasPointerCapture(_pointer))Element.ReleasePointer(_pointer);
-                _pointer=-1;
-            }
+            else CancelNavigation();
         }
 
         public void ResetView()
         {
-            _viewYaw=135;_viewPitch=19;_viewDistance=2.55f;_viewPan=Vector3.zero;
+            _viewYaw=135;_viewPitch=19;_viewDistance=2.55f;_viewPan=Vector3.zero;_viewOrthographic=false;
             Refresh();
         }
 
@@ -196,6 +202,8 @@ namespace Vurst
             var pivot=eye+new Vector3(0,-.14f,.3f)+_viewPan;
             var rotation=Quaternion.Euler(_viewPitch,_viewYaw,0);
             _viewCamera.transform.SetPositionAndRotation(pivot+rotation*Vector3.back*_viewDistance,rotation);
+            _viewCamera.orthographic=_viewOrthographic;
+            _viewCamera.orthographicSize=_viewDistance*Mathf.Tan(_viewCamera.fieldOfView*.5f*Mathf.Deg2Rad);
         }
 
         public void SetInputAspect(float aspect)
@@ -208,11 +216,43 @@ namespace Vurst
             if(key==KeyCode.W)SetMode(0);
             else if(key==KeyCode.E)SetMode(1);
             else if(key==KeyCode.Q)SetMode(2);
-            else if(key==KeyCode.F)ResetView();
+            else if(key==KeyCode.F)FramePlacement();
             else return false;
             return true;
         }
 
+        void FramePlacement()
+        {
+            var eye=EyeAnchor();
+            var bounds=new Bounds(eye,Vector3.one*.3f);
+            bounds.Encapsulate(WorldPosition(eye,PlacementCm()));
+            _viewPan=bounds.center-(eye+new Vector3(0,-.14f,.3f));
+            _viewDistance=Mathf.Clamp(SceneFlythrough.FrameDistance(bounds.extents.magnitude,42,960f/540f),.45f,10f);
+            Refresh();
+        }
+        internal void CancelNavigation()
+        {
+            int id=_pointer;bool editing=id>=0&&_dragMode<2;
+            _pointer=-1;_axis=-1;_flight.Stop();
+            if(id>=0&&Element.HasPointerCapture(id))Element.ReleasePointer(id);
+            if(editing)_endEdit?.Invoke();
+            if(id>=0)Refresh();
+        }
+        internal void TickNavigation(float dt)
+        {
+            if(!_active||_disposed)return;
+            if(_flight.Active&&!SceneFlythrough.RightHeld)CancelNavigation();
+            var movement=_flight.Tick(_viewCamera.transform.rotation,dt);
+            if(movement.sqrMagnitude>0){_viewPan+=movement;Refresh();}
+        }
+        void Look(Vector2 delta)
+        {
+            var old=Quaternion.Euler(_viewPitch,_viewYaw,0);
+            SceneFlythrough.Look(ref _viewYaw,ref _viewPitch,delta);
+            var next=Quaternion.Euler(_viewPitch,_viewYaw,0);
+            // Keep the authoring camera in place while changing its forward direction.
+            _viewPan+=(next*Vector3.forward-old*Vector3.forward)*_viewDistance;
+        }
         // Fit translation to two eye rays while keeping chosen rotation and FOV.
         // This estimates framing at avatar scale, not physical camera distance.
         internal static bool TryFitEyeRays(Vector3 eyeA,Vector3 eyeB,Vector2 imageA,Vector2 imageB,Quaternion rotation,
@@ -282,7 +322,7 @@ namespace Vurst
         {
             if(!_active||_disposed)return;
             UpdateView();
-            _overlay.MarkDirtyRepaint();
+            _overlay.MarkDirtyRepaint();_orientation?.Refresh();
         }
 
         /// <summary>Call while the studio updates; renders only the active authoring view at up to 20 FPS.</summary>
@@ -450,7 +490,7 @@ namespace Vurst
                     return Axes[_axis]*Vector2.Dot(pixels,line)/line.sqrMagnitude*(AxisLength*100f);
             }
             float depth=Mathf.Max(.15f,_viewCamera.WorldToViewportPoint(point).z);
-            float mPerPixel=2*Mathf.Tan(_viewCamera.fieldOfView*.5f*Mathf.Deg2Rad)*depth/Mathf.Max(1,rect.height);
+            float mPerPixel=2*(_viewOrthographic?_viewCamera.orthographicSize:Mathf.Tan(_viewCamera.fieldOfView*.5f*Mathf.Deg2Rad)*depth)/Mathf.Max(1,rect.height);
             var basis=_viewCamera.transform.rotation;
             return basis*new Vector3(pixels.x,-pixels.y,0)*mPerPixel*100f;
         }
@@ -459,12 +499,19 @@ namespace Vurst
         {
             Element.RegisterCallback<PointerDownEvent>(e=>{
                 if(e.target!=Element||_pointer>=0||(e.button!=0&&e.button!=1&&e.button!=2))return;
-                _pointer=e.pointerId;
-                _dragMode=e.button==2?3:e.altKey&&e.button==1?4:e.altKey||e.button==1?2:_mode;
-                Element.Focus();
-                if(_dragMode<2)_beginEdit?.Invoke();
+                _dragMode=e.button==2?3:e.altKey&&e.button==1?4:e.altKey?2:e.button==1?(_viewOrthographic?2:5):_mode==2?3:_mode;
                 _lastPointer=PointerLocal(e.position);
                 _axis=_dragMode==0?HitAxis(_lastPointer):_dragMode==1?HitRotationRing(_lastPointer):-1;
+                if(_dragMode<2&&_axis<0)
+                {
+                    // A blank click must not move/rotate the calibrated camera.
+                    if(_dragMode!=0||!Project(WorldPosition(EyeAnchor(),PlacementCm()),RenderedRect(),out var center)||
+                        Vector2.Distance(center,_lastPointer)>12)return;
+                }
+                Element.Focus();
+                _pointer=e.pointerId;
+                if(_dragMode<2)_beginEdit?.Invoke();
+                if(_dragMode==5)_flight.Start();
                 Element.CapturePointer(_pointer);
                 e.StopPropagation();Refresh();
             });
@@ -488,7 +535,8 @@ namespace Vurst
                     _viewPan+=basis*new Vector3(-d.x,d.y,0)*mPerPixel;
                 }
                 else if(_dragMode==4)
-                    _viewDistance=Mathf.Clamp(_viewDistance*Mathf.Exp(-d.y*.015f),.45f,10f);
+                    _viewDistance=Mathf.Clamp(_viewDistance*Mathf.Exp(-(d.x+d.y)*.015f),.45f,10f);
+                else if(_dragMode==5)Look(d);
                 else
                 {
                     _viewYaw=Mathf.Repeat(_viewYaw+d.x*.35f+180,360)-180;
@@ -498,12 +546,15 @@ namespace Vurst
             });
             Element.RegisterCallback<PointerUpEvent>(e=>{
                 if(e.pointerId!=_pointer)return;
-                if(Element.HasPointerCapture(_pointer))Element.ReleasePointer(_pointer);
-                _pointer=-1;_axis=-1;_endEdit?.Invoke();Refresh();e.StopPropagation();
+                CancelNavigation();e.StopPropagation();
             });
-            Element.RegisterCallback<PointerCaptureOutEvent>(_=>{_pointer=-1;_axis=-1;_endEdit?.Invoke();});
+            Element.RegisterCallback<PointerCaptureOutEvent>(_=>CancelNavigation());
+            Element.RegisterCallback<PointerCancelEvent>(_=>CancelNavigation());
+            Element.RegisterCallback<FocusOutEvent>(_=>CancelNavigation());
+            Element.RegisterCallback<DetachFromPanelEvent>(_=>CancelNavigation());
             Element.RegisterCallback<WheelEvent>(e=>{
-                _viewDistance=Mathf.Clamp(_viewDistance*Mathf.Exp(e.delta.y*.07f),.45f,10f);
+                if(_flight.Active)_flight.AdjustSpeed(e.delta.y);
+                else _viewDistance=Mathf.Clamp(_viewDistance*Mathf.Exp(e.delta.y*.07f),.45f,10f);
                 Refresh();e.StopPropagation();
             });
         }

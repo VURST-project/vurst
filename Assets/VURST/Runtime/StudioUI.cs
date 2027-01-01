@@ -37,6 +37,9 @@ namespace Vurst
         EditState? _editStart;
         bool _applyingEdit;
         System.Action<int> _setVirtualGizmoMode;
+        System.Action _cancelVirtualNavigation;
+        readonly SceneFlythrough _virtualFlight=new();
+        bool Flying=>_virtualFlight.Active||(_physicalViewport?.Flying??false);
         struct EditState
         {
             public Vector3 Focus,VirtualAngles,PhysicalPosition,PhysicalAngles;
@@ -90,6 +93,8 @@ namespace Vurst
         }
         void HandleEditorKeys(KeyDownEvent e){
             if(_shutdownRequested||TextEditing(e.target as VisualElement))return;
+            // During right-button flight, W/E/Q are movement keys, not tool shortcuts.
+            if(Flying){e.StopPropagation();return;}
             if(e.ctrlKey&&!e.altKey&&(e.keyCode==KeyCode.Z||e.keyCode==KeyCode.Y)){
                 if(UndoEdit(e.keyCode==KeyCode.Y||e.shiftKey)){e.StopPropagation();}
                 return;
@@ -98,14 +103,17 @@ namespace Vurst
             if(_activeTab==3&&_physicalViewport!=null&&_physicalViewport.HandleShortcut(e.keyCode)){
                 e.StopPropagation();return;
             }
-            if(_activeTab==0&&(e.keyCode==KeyCode.W||e.keyCode==KeyCode.E)){
-                _setVirtualGizmoMode?.Invoke(e.keyCode==KeyCode.W?1:0);e.StopPropagation();
+            if(_activeTab!=3&&_virtualViewport!=null&&_virtualViewport.style.display.value!=DisplayStyle.None){
+                if(e.keyCode==KeyCode.F){FrameAvatar();e.StopPropagation();}
+                else if(e.keyCode==KeyCode.Q||e.keyCode==KeyCode.W||e.keyCode==KeyCode.E){
+                    _setVirtualGizmoMode?.Invoke(e.keyCode==KeyCode.E?0:1);e.StopPropagation();
+                }
             }
         }
         FloatField[] _virtualPosition,_virtualRotation;
         DropdownField _projection;
         Slider _fov;
-        VisualElement _orientation;
+        SceneOrientationGizmo _orientation;
         bool _syncingCamera;
         int _gizmoMode;
         Toggle _headChannel,_gazeChannel,_blinkChannel,_handChannel;
@@ -264,14 +272,14 @@ namespace Vurst
             if(index<0||index>=_pages.Count)return;
             _activeTab=index;
             for(int i=0;i<_pages.Count;i++){_pages[i].style.display=i==index?DisplayStyle.Flex:DisplayStyle.None;_tabs[i].EnableInClassList("selected",i==index);}
-            EndEdit();_contextTips?.Hide();
+            _cancelVirtualNavigation?.Invoke();_physicalViewport?.CancelNavigation();EndEdit();_contextTips?.Hide();
             if(_cropEditing&&index!=2)SetCropEditing(false);
             SyncDiagnostics();RefreshCameraPreview(true);
         }
         void SyncDiagnostics()
         {
             bool fullCrop=_cropEditing && _activeTab==2;
-            if(_virtualViewport!=null)_virtualViewport.style.display=_activeTab==3||fullCrop?DisplayStyle.None:DisplayStyle.Flex;
+            if(_virtualViewport!=null){if(_activeTab==3||fullCrop)_cancelVirtualNavigation?.Invoke();_virtualViewport.style.display=_activeTab==3||fullCrop?DisplayStyle.None:DisplayStyle.Flex;}
             bool comparing=_activeTab==3;
             _physicalViewport?.SetActive(comparing);
             if(_calibrationComparisonPanel!=null)_calibrationComparisonPanel.style.display=comparing?DisplayStyle.Flex:DisplayStyle.None;
@@ -292,7 +300,7 @@ namespace Vurst
             Sync(_virtualRotation,new Vector3(_camera.Pitch,_camera.Yaw,_camera.Roll));
             _projection?.SetValueWithoutNotify(_camera.Orthographic?"平行":"透視");
             _fov?.SetValueWithoutNotify(_camera.Fov);
-            _orientation?.MarkDirtyRepaint();
+            _orientation?.Refresh();
             _syncingCamera=false;
         }
         void CameraControls(VisualElement parent)
@@ -326,6 +334,20 @@ namespace Vurst
             _contextTips.Attach(box,_fov,"仮想カメラの垂直画角。小さいほど望遠になります。");
             SyncCameraFields();
         }
+        void FrameAvatar()
+        {
+            Edit(()=>{
+                var model=_avatar?_avatar.Avatar:null;
+                var bounds=new Bounds(new Vector3(0,.92f,0),new Vector3(1,1.8f,.6f));
+                if(model){
+                    bool found=false;
+                    foreach(var renderer in model.GetComponentsInChildren<Renderer>())
+                        if(renderer.enabled){if(!found){bounds=renderer.bounds;found=true;}else bounds.Encapsulate(renderer.bounds);}
+                }
+                float aspect=_output?(float)_output.width/_output.height:1.7778f;
+                _camera.Frame(bounds,aspect);SyncCameraFields();
+            });
+        }
         void BindGizmo(VisualElement viewport)
         {
             var tools=new VisualElement();tools.AddToClassList("gizmo-tools");
@@ -336,31 +358,41 @@ namespace Vurst
             modes.Add(IconButton("ic_system_eye_01","拡大縮小",()=>Mode(2)));
             foreach(var b in modes)tools.Add(b);
             tools.Add(IconButton("ic_system_rotate-counterclockwise_01","リセット",()=>Edit(()=>{_camera.ResetPose();SyncCameraFields();})));
-            _setVirtualGizmoMode=Mode;Mode(0);viewport.Add(tools);viewport.focusable=true;
-            _orientation=new VisualElement{pickingMode=PickingMode.Ignore};_orientation.AddToClassList("orientation-gizmo");
-            _orientation.generateVisualContent+=ctx=>{
-                var pen=ctx.painter2D;var center=new Vector2(_orientation.contentRect.width*.5f,_orientation.contentRect.height*.5f);
-                var inv=Quaternion.Inverse(Quaternion.Euler(_camera.Pitch,_camera.Yaw,_camera.Roll));
-                void Axis(Vector3 axis,Color color){var v=inv*axis;pen.strokeColor=color;pen.lineWidth=2;pen.BeginPath();pen.MoveTo(center);pen.LineTo(center+new Vector2(v.x,-v.y)*21);pen.Stroke();}
-                Axis(Vector3.right,new Color(.94f,.34f,.32f));Axis(Vector3.up,new Color(.35f,.81f,.42f));Axis(Vector3.forward,new Color(.38f,.63f,1f));
-            };viewport.Add(_orientation);
+            _setVirtualGizmoMode=Mode;Mode(1);viewport.Add(tools);viewport.focusable=true;
+            _orientation=new SceneOrientationGizmo(()=>_camera.Rotation,
+                angles=>Edit(()=>{_camera.Pitch=angles.x;_camera.Yaw=angles.y;_camera.Roll=0;SyncCameraFields();}),
+                ()=>_camera.Orthographic,()=>Edit(()=>{_camera.Orthographic=!_camera.Orthographic;SyncCameraFields();}));
+            viewport.Add(_orientation);
             int pointer=-1,mode=0;Vector2 last=default;
+            void EndNavigation(){
+                int id=pointer;pointer=-1;_virtualFlight.Stop();
+                if(id>=0&&viewport.HasPointerCapture(id))viewport.ReleasePointer(id);
+                if(id>=0)EndEdit();
+            }
+            _cancelVirtualNavigation=EndNavigation;
+            viewport.RegisterCallback<FocusOutEvent>(_=>EndNavigation());
+            viewport.RegisterCallback<DetachFromPanelEvent>(_=>EndNavigation());
             viewport.RegisterCallback<PointerDownEvent>(e=>{
                 if(e.target!=viewport&&e.target is not Image)return;
                 if(e.button!=0&&e.button!=1&&e.button!=2)return;
                 if(pointer>=0)return;
-                mode=e.button==2?1:e.altKey&&e.button==1?2:e.altKey||e.button==1?0:_gizmoMode;
-                pointer=e.pointerId;last=e.position;viewport.Focus();BeginEdit();viewport.CapturePointer(pointer);e.StopPropagation();
+                mode=e.button==2?1:e.altKey&&e.button==1?2:e.altKey?0:e.button==1?(_camera.Orthographic?0:3):_gizmoMode;
+                pointer=e.pointerId;last=e.position;viewport.Focus();BeginEdit();if(mode==3)_virtualFlight.Start();viewport.CapturePointer(pointer);e.StopPropagation();
             });
             viewport.RegisterCallback<PointerMoveEvent>(e=>{
                 if(e.pointerId!=pointer||!viewport.HasPointerCapture(pointer))return;
                 Vector2 d=(Vector2)e.position-last;last=e.position;
-                if(mode==0)_camera.Orbit(d);else if(mode==1)_camera.Pan(d);else _camera.Zoom(-d.y*.015f);
+                if(mode==0)_camera.Orbit(d);else if(mode==1)_camera.Pan(d,Mathf.Min(viewport.contentRect.height,viewport.contentRect.width*_output.height/_output.width));else if(mode==3)_camera.Look(d);else _camera.Zoom(-(d.x+d.y)*.015f);
                 SyncCameraFields();e.StopPropagation();
             });
-            viewport.RegisterCallback<PointerUpEvent>(e=>{if(pointer==e.pointerId){viewport.ReleasePointer(pointer);pointer=-1;EndEdit();e.StopPropagation();}});
-            viewport.RegisterCallback<PointerCaptureOutEvent>(_=>{pointer=-1;EndEdit();});
-            viewport.RegisterCallback<WheelEvent>(e=>{Edit(()=>{_camera.Zoom(e.delta.y*.07f);SyncCameraFields();});e.StopPropagation();});
+            viewport.RegisterCallback<PointerUpEvent>(e=>{if(pointer==e.pointerId){EndNavigation();e.StopPropagation();}});
+            viewport.RegisterCallback<PointerCaptureOutEvent>(_=>EndNavigation());
+            viewport.RegisterCallback<PointerCancelEvent>(_=>EndNavigation());
+            viewport.RegisterCallback<WheelEvent>(e=>{
+                if(_virtualFlight.Active)_virtualFlight.AdjustSpeed(e.delta.y);
+                else Edit(()=>{_camera.Zoom(e.delta.y*.07f);SyncCameraFields();});
+                e.StopPropagation();
+            });
         }
         void CalibrationControls(VisualElement parent)
         {
@@ -1059,8 +1091,13 @@ namespace Vurst
             }
             catch(System.Exception e){_refreshingDevices=false;_cameraStatus.text="検出失敗";_cameraStatus.tooltip=e.Message;}
         }
+        void OnApplicationFocus(bool focused)
+        {
+            if(!focused){_cancelVirtualNavigation?.Invoke();_physicalViewport?.CancelNavigation();}
+        }
         void OnDisable()
         {
+            _cancelVirtualNavigation?.Invoke();_physicalViewport?.CancelNavigation();
             Application.wantsToQuit-=OnWantsToQuit;
             _keyRoot?.UnregisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);_keyRoot=null;
             FlushSettings();_settingsReady=false;StopCaptureChannels();
@@ -1079,7 +1116,11 @@ namespace Vurst
         void LateUpdate(){if(!_shutdownRequested)_physicalViewport?.Tick();}
         void Update()
         {
-            if(_shutdownRequested){PollShutdown();return;}
+            if(_shutdownRequested){_cancelVirtualNavigation?.Invoke();_physicalViewport?.CancelNavigation();PollShutdown();return;}
+            if(_virtualFlight.Active&&!SceneFlythrough.RightHeld)_cancelVirtualNavigation?.Invoke();
+            var movement=_virtualFlight.Tick(_camera.Rotation,Time.unscaledDeltaTime);
+            if(movement.sqrMagnitude>0){_camera.Translate(movement);SyncCameraFields();}
+            _physicalViewport?.TickNavigation(Time.unscaledDeltaTime);
             double now=Time.realtimeSinceStartupAsDouble;
             if(_settingsEnabled&&_settingsReady&&now>=_nextSettingsSave){_nextSettingsSave=now+.5;FlushSettings();}
             _renderFrames++;

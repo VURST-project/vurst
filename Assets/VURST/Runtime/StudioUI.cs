@@ -110,7 +110,10 @@ namespace Vurst
         Slider _fov;
         SceneOrientationGizmo _orientation;
         bool _syncingCamera;
-        Toggle _headChannel,_gazeChannel,_blinkChannel,_handChannel,_bodyChannel,_smileChannel,_gazeInvertX,_gazeInvertY;
+        Toggle _headChannel,_gazeChannel,_blinkChannel,_handChannel,_smileChannel,_gazeInvertX,_gazeInvertY;
+        DropdownField _bodyModeChoice;
+        BodyTrackingMode _bodyModeAtStart;
+        BodyTrackingMode BodyMode=>(BodyTrackingMode)Mathf.Clamp(_bodyModeChoice?.index??0,0,2);
         Slider _gazeGainControl,_gazeDeadZoneControl,_smileGainControl;
         Label _smileBinding;
         DropdownField _smileShapeChoice;
@@ -213,12 +216,28 @@ namespace Vurst
             if(!string.IsNullOrEmpty(label))b.Add(new Label(label));
             return b;
         }
+        readonly System.Collections.Generic.HashSet<string> _collapsedSections=new();
+        readonly System.Collections.Generic.Dictionary<string,System.Action<bool>> _sectionOpen=new();
         VisualElement Section(VisualElement parent,string title)
         {
             var panel=new VisualElement();panel.AddToClassList("section-panel");
             var frame=Art("panel_rect_simple_02");
             if(frame){panel.style.backgroundImage=new StyleBackground(frame);panel.style.unitySliceLeft=4;panel.style.unitySliceRight=4;panel.style.unitySliceTop=4;panel.style.unitySliceBottom=4;panel.style.unityBackgroundImageTintColor=new Color(.13f,.15f,.18f);}
-            panel.Add(LeftLabel(title));parent.Add(panel);return panel;
+            string key=parent.name+":"+title;
+            var headingRow=new VisualElement();headingRow.AddToClassList("inspector-section-head-row");
+            var header=new Button{name="inspector-section-toggle",tooltip="設定枠を開閉"};header.AddToClassList("inspector-section-heading");
+            header.userData=key;
+            var arrow=new Label();arrow.AddToClassList("section-arrow");header.Add(arrow);
+            var label=(Label)LeftLabel(title);label.name="";label.AddToClassList("inspector-section-title");header.Add(label);
+            var content=new VisualElement{name="inspector-section-content"};content.AddToClassList("inspector-section-content");
+            void SetOpen(bool open){
+                if(open)_collapsedSections.Remove(key);else _collapsedSections.Add(key);
+                arrow.text=open?"−":"+";
+                content.style.display=open?DisplayStyle.Flex:DisplayStyle.None;
+                panel.EnableInClassList("collapsed",!open);
+            }
+            _sectionOpen[key]=SetOpen;header.clicked+=()=>SetOpen(_collapsedSections.Contains(key));
+            headingRow.Add(header);var actions=new VisualElement{name="section-actions"};actions.AddToClassList("section-actions");headingRow.Add(actions);panel.Add(headingRow);panel.Add(content);parent.Add(panel);SetOpen(!_collapsedSections.Contains(key));return content;
         }
         ScrollView Page(VisualElement parent,VisualElement tabs,string title,string icon,int index)
         {
@@ -326,10 +345,9 @@ namespace Vurst
         void CameraControls(VisualElement parent)
         {
             var box=Section(parent,"仮想カメラ");
-            var title=box.Q<Label>("section");title.RemoveFromHierarchy();
-            var titleRow=new VisualElement();titleRow.AddToClassList("section-header");title.style.flexGrow=1;titleRow.Add(title);
+            var titleRow=box.parent.Q("section-actions");
             var reset=IconButton("ic_system_rotate-counterclockwise_01","視点リセット",()=>Edit(()=>{_camera.ResetPose();SyncCameraFields();}));
-            reset.AddToClassList("section-reset");titleRow.Add(reset);box.Insert(0,titleRow);
+            reset.AddToClassList("section-reset");titleRow.Add(reset);
             FloatField[] Coordinates(string label,string name,System.Action<Vector3> change)
             {
                 var caption=new Label(label);caption.AddToClassList("coordinate-label");box.Add(caption);_contextTips.Attach(box,caption,name=="virtual-position"?"XYZの座標をメートル単位で指定します。":"XYZ軸の回転を度数で指定します。");
@@ -773,10 +791,9 @@ namespace Vurst
             _inspectorToggle=IconButton("ic_system_settings-slider","Inspectorを表示",()=>SetInspectorVisible(!_inspectorVisible));
             _inspectorToggle.name="inspector-toggle";_inspectorToggle.AddToClassList("inspector-toggle");tabs.Add(_inspectorToggle);
             var side=Section(avatar,"VRM");
-            var vrmTitle=side.Q<Label>("section");vrmTitle.RemoveFromHierarchy();
-            var vrmHeader=new VisualElement();vrmHeader.AddToClassList("section-header");vrmTitle.style.flexGrow=1;vrmHeader.Add(vrmTitle);
+            var vrmHeader=side.parent.Q("section-actions");
             _load=new Button(ChooseAvatar){name="vrm-file-picker",text="+",tooltip="VRMを追加して読み込む"};
-            _load.AddToClassList("vrm-add-button");vrmHeader.Add(_load);side.Add(vrmHeader);
+            _load.AddToClassList("vrm-add-button");vrmHeader.Add(_load);
             _avatarHistoryList=new VisualElement{name="vrm-history"};side.Add(_avatarHistoryList);
             RefreshAvatarHistory();
             side=Section(outputPage,"出力");
@@ -827,7 +844,7 @@ namespace Vurst
             _cameraDebug=new CameraDebugPreview();
             _cameraDebugToggle=new Toggle("カメラプレビュー") { name="camera-debug-toggle" };
             side.Add(_cameraDebugToggle);_contextTips.Attach(side,_cameraDebugToggle,"入力画像と検出点をローカル表示します。OBS出力には含まれません。");
-            _deviceControls=new CameraDeviceControlsView(Section(tracking,"機器制御"));
+            _deviceControls=new CameraDeviceControlsView(Section(calibration,"機器制御"));
             CropControls(tracking);InputAdjustmentControls(tracking);
             side=Section(tracking,"推論");
             _models=System.IO.Path.Combine(Application.streamingAssetsPath,"Models");
@@ -835,24 +852,24 @@ namespace Vurst
             _contextTips.Attach(side,_sensingResolution,"推論画像の長辺の上限。小さくすると負荷は下がります。");
             var sensingRate=Choice(side,"推論FPS",new[]{"10","15","30","60"},2);_sensingRateChoice=sensingRate;
             sensingRate.RegisterValueChangedCallback(_=>{_sensingRate=SensingRates[sensingRate.index];_nextSensingSubmit=0;});
-            _sensing=new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge,_bodyChannel?.value??false));
-            _sensingAvailable=()=>SensingProvider.IsAvailable(_models)&&(!(_bodyChannel?.value??false)||SensingProvider.BodyAvailable(_models));
-            _bodyChannel=new Toggle("ボディ"){name="body-channel"};side.Add(_bodyChannel);
-            _bodyChannel.SetEnabled(SensingProvider.BodyAvailable(_models));
-            _contextTips.Attach(side,_bodyChannel,"全身の推論を追加します。停止中に切り替えます。カメラに写っている部位のみ反映します。");
-            _bodyChannel.RegisterValueChangedCallback(_=>SyncCaptureHeader());
+            _sensing=new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge,_bodyModeAtStart!=BodyTrackingMode.Off));
+            _sensingAvailable=()=>SensingProvider.IsAvailable(_models)&&(BodyMode==BodyTrackingMode.Off||SensingProvider.BodyAvailable(_models));
+            _bodyModeChoice=Choice(side,"ボディ",new[]{"OFF","上半身","全身"},0);_bodyModeChoice.name="body-mode";
+            _bodyModeChoice.SetEnabled(SensingProvider.BodyAvailable(_models));
+            _contextTips.Attach(side,_bodyModeChoice,"停止中に切り替えます。上半身は胴体と腕のみ。全身は脚も反映します。検出が途切れると腕は少し保持してAポーズへ戻ります。");
+            _bodyModeChoice.RegisterValueChangedCallback(_=>SyncCaptureHeader());
             _trackingToggle=new Toggle("トラッキング") { name="tracking-toggle" }; side.Add(_trackingToggle);
             _trackingStatus=new Label(_sensingAvailable()?"OFF":"モデル未導入") { name="tracking-status" };side.Add(_trackingStatus);
             _contextTips.Attach(side,_trackingToggle,"カメラをONにしてから有効にします。");
             _trackingToggle.RegisterValueChangedCallback(evt=>{
-                if(!evt.newValue){_sensing.Stop();ClearTrackingPreview();RefreshCameraPreview(true);_trackingStatus.text="OFF";_sensingResolution.SetEnabled(true);_bodyChannel?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();return;}
-                _sensingEdge=SensingEdges[_sensingResolution.index];
+                if(!evt.newValue){_sensing.Stop();ClearTrackingPreview();RefreshCameraPreview(true);_trackingStatus.text="OFF";_sensingResolution.SetEnabled(true);_bodyModeChoice?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();return;}
+                _sensingEdge=SensingEdges[_sensingResolution.index];_bodyModeAtStart=BodyMode;
                 if(!_capture.Active||!_sensingAvailable()||!_sensing.TryStart()){
                     _trackingToggle.SetValueWithoutNotify(false);
                     _trackingStatus.text=!_sensingAvailable()?"モデル未導入":!_capture.Active?"カメラをONにしてください":"停止中";
                     SyncCaptureHeader();return;
                 }
-                _nextSensingSubmit=0;_lastResultIndex=0;_sensingResolution.SetEnabled(false);_bodyChannel.SetEnabled(false);
+                _nextSensingSubmit=0;_lastResultIndex=0;_sensingResolution.SetEnabled(false);_bodyModeChoice.SetEnabled(false);
                 _trackingStatus.text=_sensing.Status;SyncCaptureHeader();
             });
             var channels=Section(tracking,"部位・平滑化");
@@ -954,7 +971,7 @@ namespace Vurst
                 avatarPath=_loadedAvatarPath,avatarHistory=(string[])_avatarHistory.Clone(),cameraId=_preferredDeviceId,
                 captureWidth=CameraWidths[_cameraResolution.index],captureFps=CameraRates[_cameraRate.index],
                 sensingEdge=SensingEdges[_sensingResolution.index],sensingFps=SensingRates[_sensingRateChoice.index],
-                outputWidth=OutputWidths[_outputResolution.index],renderFps=Application.targetFrameRate,activeTab=_activeTab,inspectorVisible=_inspectorVisible,
+                outputWidth=OutputWidths[_outputResolution.index],renderFps=Application.targetFrameRate,activeTab=_activeTab,inspectorVisible=_inspectorVisible,collapsedSections=_collapsedSections.OrderBy(x=>x).ToArray(),
                 transparent=_transparent.value,background=_background,
                 virtualFocus=_camera.Focus,virtualAngles=new Vector3(_camera.Pitch,_camera.Yaw,_camera.Roll),
                 virtualDistance=_camera.Distance,virtualFov=_camera.Fov,orthographic=_camera.Orthographic,
@@ -962,7 +979,7 @@ namespace Vurst
                 physicalPosition=new Vector3(_calibration.SideOffsetCm,_calibration.HeightOffsetCm,_calibration.DistanceCm),
                 physicalAngles=new Vector3(_calibration.Pitch,_calibration.Yaw,_calibration.Roll),
                 manualHorizontalFov=_manualHfov,manualVerticalFov=_manualVfov,crop=_crop.Bounds,
-                head=_headChannel.value,gaze=_gazeChannel.value,blink=_blinkChannel.value,hands=_handChannel.value,body=_bodyChannel.value,smile=_smileChannel.value,
+                head=_headChannel.value,gaze=_gazeChannel.value,blink=_blinkChannel.value,hands=_handChannel.value,body=BodyMode!=BodyTrackingMode.Off,bodyMode=(int)BodyMode,smile=_smileChannel.value,
                 gazeGain=_calibration.GazeGain,gazeDeadZone=_calibration.GazeDeadZone,gazeInvertX=_calibration.InvertGazeX,gazeInvertY=_calibration.InvertGazeY,
                 smileGain=_smileGain,smileShape=_smileShape,inputAdjustment=_inputAdjustment.Values,
                 smoothing=_smoothing,micGain=_micGainControl.value
@@ -971,6 +988,9 @@ namespace Vurst
         internal void RestoreSettings(StudioSettings settings)
         {
             settings.Sanitize();
+            _collapsedSections.Clear();
+            foreach(var key in settings.collapsedSections)_collapsedSections.Add(key);
+            foreach(var pair in _sectionOpen)pair.Value(!_collapsedSections.Contains(pair.Key));
             _loadedAvatarPath=settings.avatarPath;_avatarHistory=AvatarHistory.Normalize(_loadedAvatarPath,settings.avatarHistory);RefreshAvatarHistory();
             _preferredDeviceId=settings.cameraId;
             _cameraResolution.index=System.Array.IndexOf(CameraWidths,settings.captureWidth);_cameraRate.index=System.Array.IndexOf(CameraRates,settings.captureFps);
@@ -990,7 +1010,7 @@ namespace Vurst
             _calibration.ResetNeutral();_calibrationState.text="未校正";_syncCalibrationFields?.Invoke();UpdateCameraIntrinsics();
             SetCrop(settings.crop);
             _headChannel.SetValueWithoutNotify(settings.head);_gazeChannel.SetValueWithoutNotify(settings.gaze);
-            _blinkChannel.SetValueWithoutNotify(settings.blink);_handChannel.SetValueWithoutNotify(settings.hands);_bodyChannel.SetValueWithoutNotify(settings.body&&SensingProvider.BodyAvailable(_models));
+            _blinkChannel.SetValueWithoutNotify(settings.blink);_handChannel.SetValueWithoutNotify(settings.hands);_bodyModeChoice.SetValueWithoutNotify(_bodyModeChoice.choices[SensingProvider.BodyAvailable(_models)?settings.bodyMode:0]);
             _smileShape=settings.smileShape;_smileChannel.SetValueWithoutNotify(settings.smile);_smileGain=settings.smileGain;_smileGainControl.SetValueWithoutNotify(settings.smileGain);
             _calibration.GazeGain=settings.gazeGain;_gazeGainControl.SetValueWithoutNotify(settings.gazeGain);
             _calibration.GazeDeadZone=settings.gazeDeadZone;_gazeDeadZoneControl.SetValueWithoutNotify(settings.gazeDeadZone);
@@ -1229,9 +1249,9 @@ namespace Vurst
         }
         internal void InstallTestSensing(SensingSession session,System.Func<bool> available)
         {
-            _sensing?.Dispose();_sensing=session??new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge,_bodyChannel?.value??false));
+            _sensing?.Dispose();_sensing=session??new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge,_bodyModeAtStart!=BodyTrackingMode.Off));
             _sensingAvailable=available??(()=>SensingProvider.IsAvailable(_models));
-            _trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);_bodyChannel?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();
+            _trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);_bodyModeChoice?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();
         }
         internal void InstallTestCamera(CameraSession session,System.Func<int,int,int,CameraSession> factory)
         {
@@ -1325,7 +1345,7 @@ namespace Vurst
             _contextTips?.Dispose();_contextTips=null;
             _sensing?.Dispose();
             _sensing=null;
-            if(_trackingWasActive&&_avatar&&_mic){_avatar.ApplyFace(default,_mic.Active);_avatar.ApplyHands(null);_avatar.ApplyBody(null,_calibration,0,_smoothing);}
+            if(_trackingWasActive&&_avatar&&_mic){_avatar.ApplyFace(default,_mic.Active);_avatar.ApplyHands(null);_avatar.ApplyBody(null,_calibration,0,_smoothing,BodyTrackingMode.Off);}
             _trackingWasActive=false;
             _capture?.Dispose();
             _capture = null;
@@ -1390,7 +1410,7 @@ namespace Vurst
             {
                 if(!trackingActive)
                 {
-                    _trackingStatus.text=_sensing.Status;_trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);_bodyChannel?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();
+                    _trackingStatus.text=_sensing.Status;_trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);_bodyModeChoice?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();
                 }
                 else if(now>=_nextSensingSubmit)
                 {
@@ -1409,8 +1429,8 @@ namespace Vurst
                 target=target.WithChannels(_headChannel.value,_gazeChannel.value,_blinkChannel.value,_smileChannel.value,_smileGain);
                 float t=sample==null?1:1-Mathf.Exp(-_smoothing*Time.unscaledDeltaTime);
                 _smoothedFace=FacePose.Blend(_smoothedFace,target,t);
-                _avatar.ApplyBody(_bodyChannel.value?sample:null,_calibration,Time.unscaledDeltaTime,_smoothing);
-                _avatar.ApplyFace(_smoothedFace,_mic.Active,_bodyChannel.value&&sample?.Frame.Body!=null&&sample.Frame.HasFace&&_headChannel.value);
+                _avatar.ApplyBody(sample,_calibration,Time.unscaledDeltaTime,_smoothing,trackingActive?BodyMode:BodyTrackingMode.Off);
+                _avatar.ApplyFace(_smoothedFace,_mic.Active,trackingActive&&BodyMode!=BodyTrackingMode.Off&&sample?.Frame.HasFace==true&&_headChannel.value);
                 _avatar.ApplyHands(_handChannel.value?sample:null,Time.unscaledDeltaTime);
                 _pacing.Tracking(FramePacingWindow.Elapsed(poseStart));
             }

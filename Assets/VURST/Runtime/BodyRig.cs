@@ -5,6 +5,8 @@ using Vurst.PluginSdk;
 
 namespace Vurst
 {
+    public enum BodyTrackingMode { Off, Upper, Full }
+
     /// <summary>Confidence-gated estimated body orientations, no root translation or ground-contact claim.</summary>
     internal sealed class BodyRig
     {
@@ -14,27 +16,46 @@ namespace Vurst
             public Quaternion Neutral;
             public Vector3 LocalAxis;
             public BodyLandmark A,B;
-            public void Apply(Vector3? direction,float blend)
+            public Vector3? ArmRestLocal;
+            bool _seen;float _lostSeconds;
+            internal bool Arm=>ArmRestLocal.HasValue;
+            public void Reset(){if(Bone)Bone.localRotation=Neutral;_seen=false;_lostSeconds=0;}
+            public void Apply(Vector3? direction,Transform root,float dt,float blend)
             {
                 if(!Bone)return;
+                if(direction.HasValue&&direction.Value.sqrMagnitude>.00001f){_seen=true;_lostSeconds=0;}
+                else{
+                    _lostSeconds+=Mathf.Max(0,dt);
+                    if(_seen&&_lostSeconds<.45f)return; // Preserve the last local pose through short occlusions.
+                    direction=ArmRestLocal.HasValue?root.TransformDirection(ArmRestLocal.Value):null;
+                }
                 var goal=Neutral;
                 if(direction.HasValue&&direction.Value.sqrMagnitude>.00001f){
                     Vector3 parentDirection=Bone.parent?Bone.parent.InverseTransformDirection(direction.Value):direction.Value;
                     goal=Quaternion.FromToRotation(Neutral*LocalAxis,parentDirection)*Neutral;
                 }
-                Bone.localRotation=direction.HasValue?Quaternion.Slerp(Bone.localRotation,goal,blend):Neutral;
+                Bone.localRotation=Quaternion.Slerp(Bone.localRotation,goal,blend);
             }
         }
         sealed class Torso
         {
             public Transform Bone;
             public Quaternion Neutral,ModelOffset;
-            public void Apply(Quaternion? worldBasis,float blend)
+            bool _seen;float _lostSeconds;
+            public void Reset(){if(Bone)Bone.localRotation=Neutral;_seen=false;_lostSeconds=0;}
+            public void Apply(Quaternion? worldBasis,float dt,float blend,bool estimated=false)
             {
                 if(!Bone)return;
-                if(!worldBasis.HasValue){Bone.localRotation=Neutral;return;}
-                var world=worldBasis.Value*ModelOffset;
-                var local=Bone.parent?Quaternion.Inverse(Bone.parent.rotation)*world:world;
+                Quaternion local=Neutral;
+                if(worldBasis.HasValue){
+                    _seen=true;_lostSeconds=0;
+                    var world=worldBasis.Value*ModelOffset;
+                    local=Bone.parent?Quaternion.Inverse(Bone.parent.rotation)*world:world;
+                    // When hips are out of frame, the inferred hip origin is only a rough estimate.
+                    if(estimated)local=Quaternion.RotateTowards(Neutral,local,40);
+                }else{
+                    _lostSeconds+=Mathf.Max(0,dt);if(_seen&&_lostSeconds<.45f)return;
+                }
                 Bone.localRotation=Quaternion.Slerp(Bone.localRotation,local,blend);
             }
         }
@@ -51,7 +72,14 @@ namespace Vurst
                 var bone=B(a);var child=B(b);if(!bone||!child)return;
                 var direction=bone.InverseTransformDirection(child.position-bone.position).normalized;
                 if(direction.sqrMagnitude<.9f)return;
-                _segments.Add(new Segment{Bone=bone,Neutral=bone.localRotation,LocalAxis=direction,A=p,B=q});
+                var segment=new Segment{Bone=bone,Neutral=bone.localRotation,LocalAxis=direction,A=p,B=q};
+                if(a==HumanBodyBones.LeftUpperArm||a==HumanBodyBones.LeftLowerArm||a==HumanBodyBones.RightUpperArm||a==HumanBodyBones.RightLowerArm){
+                    float side=Mathf.Sign(_root.InverseTransformDirection(child.position-bone.position).x);
+                    if(side==0)side=a==HumanBodyBones.LeftUpperArm||a==HumanBodyBones.LeftLowerArm?-1:1;
+                    bool upper=a==HumanBodyBones.LeftUpperArm||a==HumanBodyBones.RightUpperArm;
+                    segment.ArmRestLocal=new Vector3(side*(upper ? .66f : .48f),upper ? -.75f : -.86f,.10f).normalized;
+                }
+                _segments.Add(segment);
             }
             var lh=B(HumanBodyBones.LeftUpperLeg);var rh=B(HumanBodyBones.RightUpperLeg);
             var ls=B(HumanBodyBones.LeftUpperArm);var rs=B(HumanBodyBones.RightUpperArm);
@@ -93,8 +121,9 @@ namespace Vurst
             if(up.sqrMagnitude<.9f)return false;
             basis=Quaternion.LookRotation(Vector3.Cross(right,up),up);return true;
         }
-        public void Apply(SensingSample sample,CameraCalibration calibration,float dt,float smoothing)
+        public void Apply(SensingSample sample,CameraCalibration calibration,float dt,float smoothing,BodyTrackingMode mode=BodyTrackingMode.Full)
         {
+            if(mode==BodyTrackingMode.Off){_hips?.Reset();_chest?.Reset();foreach(var s in _segments)s.Reset();return;}
             var body=sample?.Frame.Body;
             float blend=dt<=0?1:1-Mathf.Exp(-Mathf.Max(1,smoothing)*dt);
             bool mirror=calibration?.Mirror??false;
@@ -109,13 +138,25 @@ namespace Vurst
             }
             Vector3? lh=P(BodyLandmark.LeftHip),rh=P(BodyLandmark.RightHip),ls=P(BodyLandmark.LeftShoulder),rs=P(BodyLandmark.RightShoulder);
             Quaternion? hips=null,chest=null;
-            if(lh.HasValue&&rh.HasValue&&ls.HasValue&&rs.HasValue){
-                Vector3 up=(ls.Value+rs.Value-lh.Value-rh.Value)*.5f;
-                if(TryBasis(rh.Value-lh.Value,up,out var h))hips=h;
+            bool estimated=false;
+            if(ls.HasValue&&rs.HasValue){
+                Vector3 up;
+                if(lh.HasValue&&rh.HasValue){
+                    up=(ls.Value+rs.Value-lh.Value-rh.Value)*.5f;
+                    if(TryBasis(rh.Value-lh.Value,up,out var h))hips=h;
+                }else{
+                    // MediaPipe world landmarks are hip-centered; visible shoulders may still supply a
+                    // bounded shoulder-to-origin lean when sitting and the hips are cropped out.
+                    up=(ls.Value+rs.Value)*.5f;estimated=true;
+                }
                 if(TryBasis(rs.Value-ls.Value,up,out var c))chest=c;
             }
-            _hips?.Apply(hips,blend);_chest?.Apply(chest,blend);
-            foreach(var s in _segments){var a=P(s.A);var b=P(s.B);s.Apply(a.HasValue&&b.HasValue?b.Value-a.Value:null,blend);}
+            if(mode==BodyTrackingMode.Full)_hips?.Apply(hips,dt,blend);else _hips?.Reset();
+            _chest?.Apply(chest,dt,blend,estimated);
+            foreach(var s in _segments){
+                if(mode==BodyTrackingMode.Upper&&!s.Arm){s.Reset();continue;}
+                var a=P(s.A);var b=P(s.B);s.Apply(a.HasValue&&b.HasValue?b.Value-a.Value:null,_root,dt,blend);
+            }
         }
     }
 }

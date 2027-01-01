@@ -202,19 +202,43 @@ namespace Vurst
                     studio.ToggleCameraFromHeader();studio.ToggleTrackingFromHeader();
                     double until=Time.realtimeSinceStartupAsDouble+5;
                     while((overlay.Frame==null||overlay.ImageRect.width<1)&&Time.realtimeSinceStartupAsDouble<until)yield return null;
+                    studio.SelectTab(3);yield return null;
                     double controlsDeadline=Time.realtimeSinceStartupAsDouble+3;
                     while(root.Q<IntegerField>("device-value-Exposure")==null&&Time.realtimeSinceStartupAsDouble<controlsDeadline)yield return null;
                     var deviceValue=root.Q<IntegerField>("device-value-Exposure");
                     var deviceApply=root.Q<Button>("device-apply-Exposure");
-                    if(deviceValue==null||deviceApply==null||previewState.ControlWrites!=0)
-                    {Fail("Device control capability discovery or write-free startup failed.");yield break;}
-                    deviceValue.value=7;yield return null;
-                    if(previewState.ControlWrites!=0){Fail("Editing a device value wrote before Apply.");yield break;}
-                    deviceApply.Focus();yield return null;
-                    using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=deviceApply;deviceApply.SendEvent(submit);}
-                    if(previewState.ControlWrites!=1||previewState.ControlValue!=7)
-                    {Fail("Explicit device Apply did not reach synthetic provider.");yield break;}
-                    Debug.Log("VURST_DEVICE_UI_PASS: native capability, no startup/edit writes, explicit Apply");
+                    var deviceExpand=root.Q<Button>("device-expand-Exposure");
+                    var deviceAuto=root.Q<Button>("device-auto-Exposure");
+                    var deviceManual=root.Q<Button>("device-manual-Exposure");
+                    var section=root.Query<Button>("inspector-section-toggle").ToList().Find(b=>
+                        (string)b.userData=="studio-page-3:機器制御");
+                    if(deviceValue==null||deviceApply==null||deviceExpand==null||deviceAuto==null||deviceManual==null||section==null||previewState.ControlWrites!=0)
+                    {Fail("Calibration device controls capability discovery or write-free startup failed.");yield break;}
+                    void Click(Button button){using var submit=NavigationSubmitEvent.GetPooled();submit.target=button;button.SendEvent(submit);}
+                    var content=section.parent.parent.Q("inspector-section-content");
+                    Click(section);
+                    if(content.style.display.value!=DisplayStyle.None||Array.IndexOf(studio.SnapshotSettings().collapsedSections,(string)section.userData)<0)
+                    {Fail("Inspector section did not collapse or persist.");yield break;}
+                    Click(section);
+                    if(content.style.display.value!=DisplayStyle.Flex)
+                    {Fail("Inspector section did not expand.");yield break;}
+                    Click(deviceExpand);yield return null;
+                    Click(deviceAuto);
+                    if(previewState.ControlWrites!=0||deviceValue.enabledSelf)
+                    {Fail("Auto mode should disable manual value without writing before Apply.");yield break;}
+                    Click(deviceApply);
+                    if(previewState.ControlWrites!=1||previewState.ControlMode!=Vurst.Camera.CameraControlMode.Auto)
+                    {Fail("Explicit Auto Apply did not reach synthetic provider.");yield break;}
+                    Click(deviceManual);deviceValue.value=7;yield return null;
+                    if(previewState.ControlWrites!=1){Fail("Editing a device value wrote before Apply.");yield break;}
+                    Click(deviceApply);
+                    if(previewState.ControlWrites!=2||previewState.ControlValue!=7||previewState.ControlMode!=Vurst.Camera.CameraControlMode.Manual)
+                    {Fail("Explicit manual Apply did not reach synthetic provider.");yield break;}
+                    Click(deviceExpand);
+                    Debug.Log("VURST_DEVICE_UI_PASS: calibration section collapse/state, supported auto/manual, explicit Apply");
+                    studio.SelectTab(2);yield return null;
+                    until=Time.realtimeSinceStartupAsDouble+5;
+                    while((overlay.Frame==null||overlay.ImageRect.width<1)&&Time.realtimeSinceStartupAsDouble<until)yield return null;
                     var detected=previewSensing.Latest;
                     if(detected?.Source==null||overlay.Frame==null||
                         detected.Source.Sequence!=detected.Frame.Sequence||detected.Source.TimestampSeconds!=detected.Frame.TimestampSeconds||
@@ -801,10 +825,41 @@ namespace Vurst
                 if(Quaternion.Angle(armNeutral,upperArm.localRotation)<15||Quaternion.Angle(legNeutral,upperLeg.localRotation)<5||
                     Vector3.Distance(rootPosition,session.Avatar.transform.position)>.001f)
                 {Fail("Body limb retargeting or root isolation failed.");yield break;}
-                session.ApplyBody(null,new CameraCalibration(),0,25);
+                session.ApplyBody(null,new CameraCalibration(),0,25,BodyTrackingMode.Off);
                 if(Quaternion.Angle(armNeutral,upperArm.localRotation)>.01f||Quaternion.Angle(legNeutral,upperLeg.localRotation)>.01f)
                 {Fail("Body lost detection did not reset limbs.");yield break;}
                 Debug.Log("VURST_BODY_RIG_PASS: estimated arm and leg orientation, root isolation, lost-body reset");
+                var bodyDropdown=root.Q<DropdownField>("body-mode");
+                if(bodyDropdown==null||bodyDropdown.choices.Count!=3||bodyDropdown.choices[0]!="OFF")
+                {Fail("Body mode dropdown missing.");yield break;}
+                var chest=control.GetBoneTransform(HumanBodyBones.Chest);
+                if(!chest)chest=control.GetBoneTransform(HumanBodyBones.Spine);
+                var hip=control.GetBoneTransform(HumanBodyBones.Hips);
+                var chestNeutral=chest.localRotation;var hipNeutral=hip.localRotation;
+                // Seated subject: hips/legs are not visible, shoulders imply forward lean.
+                B(BodyLandmark.LeftShoulder,.24f,-.41f,-.22f);B(BodyLandmark.RightShoulder,-.24f,-.41f,-.22f);
+                B(BodyLandmark.LeftElbow,.40f,-.56f,-.22f);B(BodyLandmark.LeftWrist,.42f,-.77f,-.22f);
+                foreach(var joint in new[]{BodyLandmark.LeftHip,BodyLandmark.RightHip,BodyLandmark.LeftKnee,BodyLandmark.RightKnee,BodyLandmark.LeftAnkle,BodyLandmark.RightAnkle})
+                    bodyPoints[(int)joint]=new SensingBodyPoint(new SensingPoint(0,0,0),0,0);
+                var seatedFrame=new SensingFrame(5,0,null,null,null,null,null,null,new SensedBody(bodyPoints,bodyPoints));
+                var seated=new SensingSample(seatedFrame,1);
+                session.ApplyBody(seated,new CameraCalibration(),0,25,BodyTrackingMode.Upper);
+                if(Quaternion.Angle(hipNeutral,hip.localRotation)>.01f||Quaternion.Angle(legNeutral,upperLeg.localRotation)>.01f||
+                    Quaternion.Angle(chestNeutral,chest.localRotation)<8||Quaternion.Angle(armNeutral,upperArm.localRotation)<10)
+                {Fail("Upper-body mode did not preserve hips/legs or estimate chest lean.");yield break;}
+                var heldArm=upperArm.localRotation;
+                session.ApplyBody(null,new CameraCalibration(),.1f,25,BodyTrackingMode.Upper);
+                if(Quaternion.Angle(heldArm,upperArm.localRotation)>.01f)
+                {Fail("Short occlusion did not hold the previous arm pose.");yield break;}
+                for(int i=0;i<15;i++)session.ApplyBody(null,new CameraCalibration(),.1f,25,BodyTrackingMode.Upper);
+                if(Quaternion.Angle(heldArm,upperArm.localRotation)<10||Quaternion.Angle(armNeutral,upperArm.localRotation)<10||
+                    Quaternion.Angle(legNeutral,upperLeg.localRotation)>.01f)
+                {Fail("Long occlusion did not ease to A-pose while keeping legs fixed.");yield break;}
+                session.ApplyBody(null,new CameraCalibration(),0,25,BodyTrackingMode.Off);
+                if(Quaternion.Angle(armNeutral,upperArm.localRotation)>.01f||Quaternion.Angle(chestNeutral,chest.localRotation)>.01f)
+                {Fail("Disabling body tracking did not restore authored pose.");yield break;}
+                Debug.Log("VURST_BODY_MODE_PASS: seated lean, stationary lower body, short hold, A-pose rest, authored pose reset");
+
                 // If the loaded model has a mouth-only morph, verify local shape values on the live renderer.
                 if(session.SmileBinding=="左右シェイプ")
                 {
@@ -903,6 +958,7 @@ namespace Vurst
             internal int Starts;
             internal bool EmitFrames,ControlsEnabled;
             internal int ControlWrites,ControlValue=5;
+            internal Vurst.Camera.CameraControlMode ControlMode=Vurst.Camera.CameraControlMode.Manual;
         }
         sealed class CameraLifecycleDriver : Vurst.Camera.ICameraDriver,Vurst.Camera.ICameraStatusProvider,Vurst.Camera.ICameraControlProvider
         {
@@ -912,13 +968,13 @@ namespace Vurst
             public bool IsStopping=>!IsRunning&&_state.Busy;
             public string CameraStatus=>IsRunning?"Active":IsStopping?"Stopping":"Off";
             public System.Collections.Generic.IReadOnlyList<Vurst.Camera.CameraControlInfo> Controls=>IsRunning&&_state.ControlsEnabled?
-                new[]{new Vurst.Camera.CameraControlInfo(Vurst.Camera.CameraControlKind.Exposure,0,10,1,5,_state.ControlValue,Vurst.Camera.CameraControlMode.Manual,true,true)}:
+                new[]{new Vurst.Camera.CameraControlInfo(Vurst.Camera.CameraControlKind.Exposure,0,10,1,5,_state.ControlValue,_state.ControlMode,true,true)}:
                 Array.Empty<Vurst.Camera.CameraControlInfo>();
             public string ControlStatus=>_state.ControlWrites>0?"Camera control applied":"";
             public bool TrySetControl(Vurst.Camera.CameraControlKind kind,int value,Vurst.Camera.CameraControlMode mode)
             {
                 if(!IsRunning||!_state.ControlsEnabled||kind!=Vurst.Camera.CameraControlKind.Exposure)return false;
-                _state.ControlValue=value;_state.ControlWrites++;return true;
+                _state.ControlValue=value;_state.ControlMode=mode;_state.ControlWrites++;return true;
             }
 
             public System.Collections.Generic.IReadOnlyList<CameraDevice> ListDevices()=>new[]{new CameraDevice("synthetic","Synthetic Camera")};

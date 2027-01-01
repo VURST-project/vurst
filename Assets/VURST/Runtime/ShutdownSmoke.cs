@@ -28,6 +28,26 @@ namespace Vurst
                 if(!found){Debug.LogError("VURST_SHUTDOWN_SPOUT_NOT_REGISTERED");Application.Quit(1);yield break;}
                 Debug.Log("VURST_SHUTDOWN_SPOUT_REGISTERED");
             }
+            if(Array.IndexOf(Environment.GetCommandLineArgs(),"-vurst-shutdown-camera")>=0)
+            {
+                var studio=FindFirstObjectByType<StudioUI>();
+                string id=Environment.GetEnvironmentVariable("VURST_TEST_CAMERA_ID");
+                if(!studio||string.IsNullOrWhiteSpace(id)||!studio.SelectHardwareTestCamera(id))
+                {Debug.LogError("VURST_HARDWARE_CAMERA_SELECTION_FAILED");Application.Quit(1);yield break;}
+                studio.ToggleCameraFromHeader();
+                for(int cycle=0;cycle<3;cycle++)
+                {
+                    double until=Time.realtimeSinceStartupAsDouble+10;
+                    while(!studio.TestCameraHasFrame&&Time.realtimeSinceStartupAsDouble<until)yield return null;
+                    if(!studio.TestCameraHasFrame||!studio.TestCameraNative)
+                    {Debug.LogError("VURST_HARDWARE_CAMERA_FRAME_FAILED");Application.Quit(1);yield break;}
+                    Debug.Log("VURST_HARDWARE_CAMERA_CYCLE_PASS "+(cycle+1));
+                    // Stop immediately, then request start again without waiting for native release.
+                    studio.ToggleCameraFromHeader();
+                    if(cycle<2)studio.ToggleCameraFromHeader();
+                }
+                // Quit while the final stop may still be in flight; no device data is logged.
+            }
             Debug.Log("VURST_SHUTDOWN_SMOKE_REQUEST");
             Application.Quit();
         }

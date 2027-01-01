@@ -7,6 +7,7 @@ using UnityEngine;
 
 namespace Vurst
 {
+    [DefaultExecutionOrder(12000)]
     public sealed class AvatarSession : MonoBehaviour
     {
         public Vrm10Instance Avatar { get; private set; }
@@ -14,6 +15,10 @@ namespace Vurst
         bool _disposed;
         Transform _trackedHead;
         HandRig _handRig;
+        BodyRig _bodyRig;
+        Quaternion _headRootNeutral;
+        SmileShapeRig _smileRig;
+        string _smileShape="";
         bool _lookAtOwned;
         VRM10ObjectLookAt.LookAtTargetTypes _previousLookAtType;
         LookAtInput _previousLookAtInput;
@@ -37,10 +42,12 @@ namespace Vurst
                 gltf.ShowMeshes();
                 gltf.EnableUpdateWhenOffscreen();
                 var old = Avatar;
+                _smileRig?.Dispose();_smileRig=null;
                 Avatar = candidate;
                 _trackedHead = null;
-                _handRig = null;
+                _handRig = null;_bodyRig=null;
                 _lookAtOwned=false;
+                _smileRig=new SmileShapeRig(Avatar);_smileRig.Configure("");_smileShape="";
                 candidate = null;
                 if (old) { old.gameObject.SetActive(false); Destroy(old.gameObject); }
             }
@@ -56,26 +63,72 @@ namespace Vurst
             if (Avatar) Avatar.Runtime.Expression.SetWeight(ExpressionKey.Aa, Mathf.Clamp01(value));
         }
 
-        public void ApplyFace(FacePose pose, bool microphoneOwnsMouth)
+        static readonly ExpressionKey SmileLeftKey=ExpressionKey.CreateCustom("mouthSmileLeft");
+        static readonly ExpressionKey SmileRightKey=ExpressionKey.CreateCustom("mouthSmileRight");
+        internal static bool ApplySmile(System.Collections.Generic.IDictionary<ExpressionKey,float> weights,
+            FacePose pose,Action<ExpressionKey,float> set)
+        {
+            bool left=weights.ContainsKey(SmileLeftKey),right=weights.ContainsKey(SmileRightKey);
+            if(left||right){
+                if(left)set(SmileLeftKey,pose.SmileLeft);
+                if(right)set(SmileRightKey,pose.SmileRight);
+                return true;
+            }
+            return false;
+        }
+        internal string[] SmileShapeOptions=>_smileRig?.Options()??Array.Empty<string>();
+        internal void SetSmileShape(string selected)
+        {
+            selected??="";
+            if(selected==_smileShape)return;
+            if(Avatar){var expression=Avatar.Runtime.Expression;ApplySmile(expression.GetWeights(),default,(k,v)=>expression.SetWeight(k,v));}
+            _smileShape=selected;_smileRig?.Configure(selected);
+        }
+        internal string SmileBinding
+        {
+            get {
+                if(!Avatar)return "VRM未読込";
+                if(_smileShape=="__none")return "なし";
+                if(_smileRig?.HasShapes??false)return _smileRig.Split?"左右シェイプ":"共通シェイプ";
+                var weights=Avatar.Runtime.Expression.GetWeights();
+                return weights.ContainsKey(SmileLeftKey)||weights.ContainsKey(SmileRightKey)?"口角表情":"非対応";
+            }
+        }
+        void LateUpdate()=>_smileRig?.Apply();
+
+        void BindHead()
+        {
+            if(_trackedHead||!Avatar)return;
+            _trackedHead=Avatar.Runtime.ControlRig?.GetBoneTransform(HumanBodyBones.Head);
+            if(!_trackedHead)Avatar.TryGetBoneTransform(HumanBodyBones.Head,out _trackedHead);
+            if(_trackedHead){_neutralHead=_trackedHead.localRotation;_headRootNeutral=Quaternion.Inverse(Avatar.transform.rotation)*_trackedHead.rotation;}
+        }
+        public void ApplyBody(SensingSample sample,CameraCalibration calibration,float deltaTime,float smoothing)
+        {
+            if(!Avatar)return;BindHead();
+            if(_bodyRig==null){if(sample?.Frame.Body==null)return;_bodyRig=new BodyRig(Avatar);}
+            _bodyRig.Apply(sample,calibration,deltaTime,smoothing);
+        }
+        public void ApplyFace(FacePose pose, bool microphoneOwnsMouth,bool compensateBody=false)
         {
             if (!Avatar) return;
             var expression = Avatar.Runtime.Expression;
             if (!microphoneOwnsMouth) SetMouth(pose.Jaw);
             var weights=expression.GetWeights();
+            if(_smileRig?.HasShapes??false)_smileRig.Set(pose.SmileLeft,pose.SmileRight);
+            else if(_smileShape!="__none")ApplySmile(weights,pose,(key,value)=>expression.SetWeight(key,value));
             if(weights.ContainsKey(ExpressionKey.BlinkLeft)&&weights.ContainsKey(ExpressionKey.BlinkRight))
             {
                 expression.SetWeight(ExpressionKey.BlinkLeft,pose.BlinkLeft);
                 expression.SetWeight(ExpressionKey.BlinkRight,pose.BlinkRight);
             }
             else expression.SetWeight(ExpressionKey.Blink,Mathf.Max(pose.BlinkLeft,pose.BlinkRight));
-            // Prefer normalized runtime control bones, otherwise the imported humanoid bone.
-            if (!_trackedHead)
-            {
-                _trackedHead = Avatar.Runtime.ControlRig?.GetBoneTransform(HumanBodyBones.Head);
-                if (!_trackedHead) Avatar.TryGetBoneTransform(HumanBodyBones.Head, out _trackedHead);
-                if (_trackedHead) _neutralHead=_trackedHead.localRotation;
+            BindHead();
+            if(_trackedHead){
+                if(compensateBody&&_trackedHead.parent)
+                    _trackedHead.localRotation=Quaternion.Inverse(_trackedHead.parent.rotation)*Avatar.transform.rotation*_headRootNeutral*pose.Rotation;
+                else _trackedHead.localRotation=_neutralHead*pose.Rotation;
             }
-            if (_trackedHead) _trackedHead.localRotation=_neutralHead*pose.Rotation;
             var look=Avatar.Runtime.LookAt;
             if(pose.HasGaze)
             {
@@ -101,6 +154,6 @@ namespace Vurst
             _handRig.Apply(sample,deltaTime);
         }
 
-        void OnDestroy() { _disposed = true; }
+        void OnDestroy() { _disposed = true;_smileRig?.Dispose(); }
     }
 }

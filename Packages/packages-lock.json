@@ -174,11 +174,11 @@
       "hash": "0c9d3359e661af860938ec250eec79a0ac92df46"
     },
     "com.vurst.plugin-sdk": {
-      "version": "https://github.com/VURST-project/plugin-sdk.git#4670bdba747c7a18e3c01fe986dd8b847b1be10f",
+      "version": "https://github.com/VURST-project/plugin-sdk.git#e8444b114533306cffee1d0fbf15649c1542b4f0",
       "depth": 0,
       "source": "git",
       "dependencies": {},
-      "hash": "4670bdba747c7a18e3c01fe986dd8b847b1be10f"
+      "hash": "e8444b114533306cffee1d0fbf15649c1542b4f0"
     },
     "com.vurst.service-audio": {
       "version": "https://github.com/VURST-project/service-audio.git#a22a65a1fdf1f65bba384b79c77970e561a79edf",
@@ -191,13 +191,13 @@
       "hash": "a22a65a1fdf1f65bba384b79c77970e561a79edf"
     },
     "com.vurst.service-camera": {
-      "version": "https://github.com/VURST-project/service-camera.git#856461cd711c1b86a052eca59e12c6be8c581c7e",
+      "version": "https://github.com/VURST-project/service-camera.git#7ed9faeba9363ea3bb5ae7e2ed4932c8ef255e67",
       "depth": 0,
       "source": "git",
       "dependencies": {
         "com.vurst.plugin-sdk": "0.1.0-preview.2"
       },
-      "hash": "856461cd711c1b86a052eca59e12c6be8c581c7e"
+      "hash": "7ed9faeba9363ea3bb5ae7e2ed4932c8ef255e67"
     },
     "jp.keijiro.klak.spout": {
       "version": "https://github.com/keijiro/KlakSpout.git?path=/Packages/jp.keijiro.klak.spout#2.0.6",

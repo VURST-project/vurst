@@ -9,11 +9,13 @@ namespace Vurst
     public sealed class StudioSettings
     {
         public int version=1;
-        public string avatarPath="", cameraId="";
+        public string avatarPath="", cameraId="",smileShape="";
         public string[] avatarHistory=Array.Empty<string>();
         public int captureWidth=640,captureFps=30,sensingEdge=640,sensingFps=30,outputWidth=1920,renderFps=60,activeTab=0;
         public bool transparent=true,orthographic=false,preview=false,autoFov=true,mirror=false,inspectorVisible=true;
-        public bool head=true,gaze=true,blink=true,hands=true;
+        public bool head=true,gaze=true,blink=true,hands=true,body=false,smile=true,gazeInvertX=false,gazeInvertY=false;
+        public float gazeGain=.65f,gazeDeadZone=.04f,smileGain=1;
+        public Vector4 inputAdjustment=new Vector4(0,1,1,1);
         public Color background=new Color(.12f,.15f,.18f,1);
         public Vector3 virtualFocus=new Vector3(0,.92f,0),virtualAngles=new Vector3(0,180,0);
         public float virtualDistance=3.35f,virtualFov=32,smoothing=25,micGain=12;
@@ -25,7 +27,7 @@ namespace Vurst
         static int OneOf(int v,int fallback,params int[] accepted)=>Array.IndexOf(accepted,v)>=0?v:fallback;
         public void Sanitize()
         {
-            avatarPath=avatarPath??"";cameraId=cameraId??"";
+            avatarPath=avatarPath??"";cameraId=cameraId??"";smileShape=smileShape??"";
             avatarHistory=AvatarHistory.Normalize(avatarPath,avatarHistory);
             captureWidth=OneOf(captureWidth,640,320,640,1280,1920);captureFps=OneOf(captureFps,30,15,30,60);
             sensingEdge=OneOf(sensingEdge,640,320,480,640,1280,0);sensingFps=OneOf(sensingFps,30,10,15,30,60);
@@ -35,6 +37,8 @@ namespace Vurst
             virtualAngles=new Vector3(Valid(virtualAngles.x,0,-89,89),Valid(virtualAngles.y,180,-180,180),Valid(virtualAngles.z,0,-180,180));
             virtualDistance=Valid(virtualDistance,3.35f,.45f,12);virtualFov=Valid(virtualFov,32,15,90);
             smoothing=Valid(smoothing,25,5,50);micGain=Valid(micGain,12,1,40);
+            gazeGain=Valid(gazeGain,.65f,0,2);gazeDeadZone=Valid(gazeDeadZone,.04f,0,.3f);smileGain=Valid(smileGain,1,0,2);
+            inputAdjustment=CameraImageAdjustments.Sanitize(inputAdjustment);
             background=new Color(Valid(background.r,.12f,0,1),Valid(background.g,.15f,0,1),Valid(background.b,.18f,0,1),1);
             physicalPosition=new Vector3(Valid(physicalPosition.x,0,-150,150),Valid(physicalPosition.y,0,-100,100),Valid(physicalPosition.z,60,10,300));
             physicalAngles=new Vector3(Valid(physicalAngles.x,0,-90,90),Valid(physicalAngles.y,0,-180,180),Valid(physicalAngles.z,0,-180,180));

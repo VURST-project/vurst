@@ -14,6 +14,9 @@ namespace Vurst
         public CameraIntrinsics? Intrinsics=>(_service as CameraService)?.Intrinsics;
         public string ProviderName=>(_service as CameraService)?.CameraProviderName;
         public string ProviderStatus=>(_service as CameraService)?.CameraStatus;
+        public IReadOnlyList<CameraControlInfo> Controls=>(_service as ICameraControlProvider)?.Controls??Array.Empty<CameraControlInfo>();
+        public string ControlStatus=>(_service as ICameraControlProvider)?.ControlStatus??"";
+        public bool TrySetControl(CameraControlKind kind,int value,CameraControlMode mode)=>Active&&(_service as ICameraControlProvider)?.TrySetControl(kind,value,mode)==true;
         public bool IsStopping=>(_service as CameraService)?.IsStopping??false;
 
         public CameraSession(int width,int height,int fps):this(new CameraService(new PreferredCameraDriver(width,height,fps))) {}

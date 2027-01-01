@@ -136,7 +136,8 @@ namespace Vurst
         int _cropPointer=-1;
         double _cropChangedAt;
 
-        Label _avatarFileName;
+        VisualElement _avatarHistoryList;
+        string[] _avatarHistory=System.Array.Empty<string>();
         Toggle _transparent;
         Color _background = new Color(.12f, .15f, .18f);
         Button _load,_cameraRefreshButton;
@@ -706,13 +707,12 @@ namespace Vurst
             _inspectorToggle=IconButton("ic_system_settings-slider","Inspectorを表示",()=>SetInspectorVisible(!_inspectorVisible));
             _inspectorToggle.name="inspector-toggle";_inspectorToggle.AddToClassList("inspector-toggle");tabs.Add(_inspectorToggle);
             var side=Section(avatar,"VRM");
-            _load=new Button(ChooseAvatar){name="vrm-file-picker"};
-            _load.AddToClassList("vrm-file-picker");
-            var fileIcon=Icon("ic_social_user_01");fileIcon.AddToClassList("vrm-file-icon");_load.Add(fileIcon);
-            _avatarFileName=new Label{name="vrm-file-name",pickingMode=PickingMode.Ignore};
-            _avatarFileName.AddToClassList("vrm-file-name");_load.Add(_avatarFileName);
-            var selectIcon=Icon("ic_system_import_01");selectIcon.AddToClassList("vrm-picker-icon");_load.Add(selectIcon);
-            side.Add(_load);UpdateAvatarFileLabel(null);
+            var vrmTitle=side.Q<Label>("section");vrmTitle.RemoveFromHierarchy();
+            var vrmHeader=new VisualElement();vrmHeader.AddToClassList("section-header");vrmTitle.style.flexGrow=1;vrmHeader.Add(vrmTitle);
+            _load=new Button(ChooseAvatar){name="vrm-file-picker",text="+",tooltip="VRMを追加して読み込む"};
+            _load.AddToClassList("vrm-add-button");vrmHeader.Add(_load);side.Add(vrmHeader);
+            _avatarHistoryList=new VisualElement{name="vrm-history"};side.Add(_avatarHistoryList);
+            RefreshAvatarHistory();
             side=Section(outputPage,"出力");
             _outputResolution=Choice(side,"解像度",new[]{"960 x 540","1280 x 720","1920 x 1080","2560 x 1440"},2);
             _contextTips.Attach(side,_outputResolution,"Spout出力を停止してから解像度を変更できます。");
@@ -858,7 +858,7 @@ namespace Vurst
         internal StudioSettings SnapshotSettings()
         {
             return new StudioSettings {
-                avatarPath=_loadedAvatarPath,cameraId=_preferredDeviceId,
+                avatarPath=_loadedAvatarPath,avatarHistory=(string[])_avatarHistory.Clone(),cameraId=_preferredDeviceId,
                 captureWidth=CameraWidths[_cameraResolution.index],captureFps=CameraRates[_cameraRate.index],
                 sensingEdge=SensingEdges[_sensingResolution.index],sensingFps=SensingRates[_sensingRateChoice.index],
                 outputWidth=OutputWidths[_outputResolution.index],renderFps=Application.targetFrameRate,activeTab=_activeTab,inspectorVisible=_inspectorVisible,
@@ -876,7 +876,7 @@ namespace Vurst
         internal void RestoreSettings(StudioSettings settings)
         {
             settings.Sanitize();
-            _loadedAvatarPath=settings.avatarPath;UpdateAvatarFileLabel(settings.avatarPath);
+            _loadedAvatarPath=settings.avatarPath;_avatarHistory=AvatarHistory.Normalize(_loadedAvatarPath,settings.avatarHistory);RefreshAvatarHistory();
             _preferredDeviceId=settings.cameraId;
             _cameraResolution.index=System.Array.IndexOf(CameraWidths,settings.captureWidth);_cameraRate.index=System.Array.IndexOf(CameraRates,settings.captureFps);
             _sensingResolution.index=System.Array.IndexOf(SensingEdges,settings.sensingEdge);_sensingRateChoice.index=System.Array.IndexOf(SensingRates,settings.sensingFps);
@@ -992,13 +992,40 @@ namespace Vurst
         {
             parent.Add(new Button(() => { _background = c; _transparent.value = false; _camera.SetBackground(false, c); }) { text=text });
         }
-        internal void UpdateAvatarFileLabel(string chosen)
+        internal void RefreshAvatarHistory()
         {
-            if(_avatarFileName==null||_load==null)return;
-            string fileName=null;
-            if(!string.IsNullOrEmpty(chosen))try{fileName=System.IO.Path.GetFileName(chosen);}catch(System.ArgumentException){}
-            _avatarFileName.text=string.IsNullOrEmpty(fileName)?"VRMを選択":fileName;
-            _load.tooltip=string.IsNullOrEmpty(chosen)?"VRMを選択して読み込む":_avatarFileName.text+"\nクリックしてVRMを変更";
+            if(_avatarHistoryList==null||_load==null)return;
+            _avatarHistoryList.Clear();
+            if(_avatarHistory.Length==0)
+            {
+                var add=IconButton("ic_system_import_01","VRMを追加",ChooseAvatar,"VRMを追加");
+                add.name="vrm-empty-add";add.AddToClassList("vrm-file-picker");_avatarHistoryList.Add(add);
+                _load.style.display=DisplayStyle.None;
+                return;
+            }
+            _load.style.display=DisplayStyle.Flex;
+            foreach(var path in _avatarHistory)
+            {
+                string chosen=path;bool selected=AvatarHistory.Same(chosen,_loadedAvatarPath);
+                var row=new VisualElement();row.AddToClassList("vrm-history-row");
+                var button=new Button(async ()=>{if(!AvatarHistory.Same(chosen,_loadedAvatarPath)||!_avatar.Avatar)await LoadAvatarAsync(chosen);})
+                    {name="vrm-history-load",tooltip=chosen};
+                button.AddToClassList("vrm-file-picker");button.EnableInClassList("selected",selected);
+                var icon=Icon("ic_social_user_01");icon.AddToClassList("vrm-file-icon");button.Add(icon);
+                var name=new Label(AvatarHistory.FileName(chosen)){name="vrm-file-name",pickingMode=PickingMode.Ignore};
+                name.AddToClassList("vrm-file-name");button.Add(name);
+                if(selected){var check=new Label("✓"){name="vrm-selected",pickingMode=PickingMode.Ignore};check.AddToClassList("vrm-active-check");button.Add(check);}
+                row.Add(button);
+                var remove=new Button(()=>RemoveAvatarHistory(chosen)){name="vrm-history-remove",text="×",tooltip="履歴から外す（ファイルは削除しない）"};
+                remove.AddToClassList("vrm-history-remove");
+                remove.style.visibility=selected?Visibility.Hidden:Visibility.Visible;
+                remove.SetEnabled(!selected);row.Add(remove);_avatarHistoryList.Add(row);
+            }
+        }
+        internal void RemoveAvatarHistory(string path)
+        {
+            if(_avatar.IsLoading||AvatarHistory.Same(path,_loadedAvatarPath))return;
+            _avatarHistory=_avatarHistory.Where(x=>!AvatarHistory.Same(x,path)).ToArray();RefreshAvatarHistory();
         }
         async void ChooseAvatar()
         {
@@ -1011,14 +1038,14 @@ namespace Vurst
         internal async System.Threading.Tasks.Task<bool> LoadAvatarAsync(string chosen)
         {
             if(string.IsNullOrWhiteSpace(chosen)||_avatar.IsLoading||_shutdownRequested)return false;
-            _load.SetEnabled(false);UpdateAvatarFileLabel(chosen);SetStatus("読込中");
+            _load.SetEnabled(false);_avatarHistoryList.SetEnabled(false);SetStatus("読込中");
             try{
                 await _avatar.LoadAsync(chosen);
-                _loadedAvatarPath=chosen;SetStatus("読込完了");
+                _loadedAvatarPath=chosen;_avatarHistory=AvatarHistory.Normalize(chosen,_avatarHistory);SetStatus("読込完了");
                 return true;
             }catch(System.Exception error){
                 SetStatus("VRM読込失敗");_status.tooltip=error.Message;return false;
-            }finally{UpdateAvatarFileLabel(_loadedAvatarPath);_load.SetEnabled(true);}
+            }finally{RefreshAvatarHistory();_avatarHistoryList.SetEnabled(true);_load.SetEnabled(true);}
         }
         void SetStatus(string value) { if (_status != null){_status.text=value;_status.tooltip=value;} }
         void SyncCameraControls()

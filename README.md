@@ -12,7 +12,7 @@ This version maps jaw, blinks, measured 3D head rotation, relative eye gaze and 
 Reference: https://github.com/homuler/MediaPipeUnityPlugin/releases/tag/v0.16.3
 
 ## Verification
-Windows executable: Build/VURST.exe (generated, not committed). Select a local VRM with the compact native file picker; selection immediately imports it, and the last successful file is remembered. The Inspector hides scrollbar chrome while retaining vertical wheel scrolling.
+Windows executable: Build/VURST.exe (generated, not committed). Select a local VRM with the compact native file picker; selection immediately imports it. Successful imports are remembered in the avatar list for one-click switching; removing a history entry does not delete the file. The Inspector hides scrollbar chrome while retaining vertical wheel scrolling.
 Build using Unity batch mode and the Vurst.Editor.StudioBootstrap.BuildWindows method. To run the GPU smoke test, launch the executable with -batchmode -force-d3d11 -vurst-smoke; optionally append -vurst-test-vrm followed by a local permitted VRM path. The test checks pixels for transparent and solid background, validates capture defaults and the tracking contract, and optionally checks actual VRM import, expression setter, rendered visible pixels and preservation on invalid import. No camera or microphone is used in smoke mode. Spout receiver and live tracking remain hardware verification tasks.
 
 ## Architecture

@@ -16,7 +16,7 @@ WindowsではMedia Foundationを優先し、ネイティブ入力が利用でき
 ## 検証
 Windows実行ファイルはBuild/VURST.exe（生成物、コミット対象外）。Unityのバッチ実行でVurst.Editor.StudioBootstrap.BuildWindowsを呼ぶ。実行ファイルに -batchmode -force-d3d11 -vurst-smoke を指定するとGPU出力の透過・単色、初期入力停止、トラッキングのデータ境界を検証する。さらに -vurst-test-vrm に許可されたローカルVRMのパスを指定すると実際の読み込み、表情設定、描画画素、誤読込時の元モデル保持を確認する。マイク・カメラは動作させない。OBS受信とライブトラッキングは別途実機検証する。
 
-VRMはネイティブファイル選択から即時に読み込み、最後に成功したファイルを保持する。Inspectorはスクロールバーを非表示にし、ホイールで縦スクロールできる。
+VRMはネイティブファイル選択から即時に読み込み、成功したVRMを履歴一覧に保持し、クリックで切り替える。履歴から外しても元ファイルは削除しない。Inspectorはスクロールバーを非表示にし、ホイールで縦スクロールできる。
 
 ## アーキテクチャ
 [Plugin SDK・サービス・ドライバーの目標構成](docs/architecture.ja.md)を参照。

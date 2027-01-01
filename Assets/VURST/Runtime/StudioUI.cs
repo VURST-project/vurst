@@ -1,4 +1,6 @@
 using Klak.Spout;
+using System.Linq;
+using Vurst.PluginSdk;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -19,6 +21,13 @@ namespace Vurst
         Color _background = new Color(.12f, .15f, .18f);
         Button _load;
         bool _micWasActive;
+        CameraSession _capture;
+        System.Collections.Generic.IReadOnlyList<CameraDevice> _devices;
+        DropdownField _deviceChoice;
+        Toggle _captureToggle;
+        Label _cameraStatus;
+        double _nextCaptureRead;
+        public CameraFrame LatestCameraFrame => _capture?.LatestFrame;
         VisualElement LeftLabel(string title) => new Label(title) { name = "section" };
 
         void OnEnable()
@@ -55,6 +64,27 @@ namespace Vurst
             AddColor(colors, "White", Color.white);
             side.Add(LeftLabel("Tracking"));
             side.Add(new Label("Face / Hands: adapter pending"));
+            _capture = new CameraSession();
+            _deviceChoice = new DropdownField("Webcam", new System.Collections.Generic.List<string>{"Refresh to list"}, 0);
+            side.Add(_deviceChoice);
+            var refresh = new Button(RefreshCameras) { text = "Refresh cameras" }; side.Add(refresh);
+            _captureToggle = new Toggle("Enable local webcam input") { name = "camera-input-toggle" }; side.Add(_captureToggle);
+            _cameraStatus = new Label("Camera off") { name = "camera-input-status" }; side.Add(_cameraStatus);
+            _captureToggle.RegisterValueChangedCallback(evt => {
+                if (!evt.newValue) { _capture.Stop(); _cameraStatus.text = "Camera off"; }
+                else
+                {
+                    try
+                    {
+                        if (_devices == null || _deviceChoice.index < 0 || _deviceChoice.index >= _devices.Count ||
+                            !_capture.TryStart(_devices[_deviceChoice.index].Id))
+                        { _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "Select an available camera."; }
+                        else { _cameraStatus.text = "Waiting for local frames…"; _nextCaptureRead = 0; }
+                    }
+                    catch (System.Exception e) { _capture.Stop(); _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "Camera start failed: " + e.Message; }
+                }
+                _deviceChoice.SetEnabled(!_capture.Active); refresh.SetEnabled(!_capture.Active);
+            });
             var mic = new Toggle("Microphone lip sync"); side.Add(mic);
             mic.RegisterValueChangedCallback(evt => {
                 if (!evt.newValue) _mic.StopCapture();
@@ -75,7 +105,7 @@ namespace Vurst
             });
             var preview = new VisualElement(); preview.AddToClassList("preview"); body.Add(preview);
             var image = new Image { image = _output, scaleMode = ScaleMode.ScaleToFit }; image.AddToClassList("frame"); preview.Add(image);
-            _status = new Label("Choose a local VRM file. Face/hand tracking is not connected. Microphone and Spout are off.") { name = "status" };
+            _status = new Label("Choose a local VRM file. Face/hand tracking is not connected. Webcam, microphone and Spout are off.") { name = "status" };
             root.Add(_status);
         }
         void AddSlider(VisualElement parent,string name,float min,float max,float val,System.Action<float> set)
@@ -95,8 +125,40 @@ namespace Vurst
             finally { _load.SetEnabled(true); }
         }
         void SetStatus(string value) { if (_status != null) _status.text = value; }
+        void RefreshCameras()
+        {
+            if (_capture.Active) return;
+            try
+            {
+                _devices = _capture.ListDevices();
+                _deviceChoice.choices = _devices.Count == 0
+                    ? new System.Collections.Generic.List<string>{"No camera available"} : _devices.Select(x => x.DisplayName).ToList();
+                _deviceChoice.index = 0;
+                _cameraStatus.text = _devices.Count == 0 ? "No camera available." : "Choose a camera and enable input.";
+            }
+            catch (System.Exception e) { _cameraStatus.text = "Camera enumeration failed: " + e.Message; }
+        }
+        void OnDisable()
+        {
+            _capture?.Dispose();
+            _capture = null;
+        }
         void Update()
         {
+            if (_capture != null && _capture.Active && Time.realtimeSinceStartupAsDouble >= _nextCaptureRead)
+            {
+                _nextCaptureRead = Time.realtimeSinceStartupAsDouble + 1.0 / 15;
+                try
+                {
+                    _capture.Tick();
+                    var frame = _capture.LatestFrame;
+                    if (frame != null) _cameraStatus.text = $"Local {frame.Width} × {frame.Height} / frame {frame.Sequence}";
+                }
+                catch (System.Exception e)
+                {
+                    _captureToggle.value = false; _cameraStatus.text = "Camera frame failed: " + e.Message;
+                }
+            }
             if (_mic.Active || _micWasActive) _avatar.SetMouth(_mic.Weight);
             _micWasActive = _mic.Active;
             if (_meter != null) _meter.text = $"Mouth {Mathf.RoundToInt(_mic.Weight * 100)}%";

@@ -24,13 +24,13 @@ namespace Vurst.Editor
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var target = new RenderTexture(1920, 1080, 24, RenderTextureFormat.ARGB32) { name = "Studio Output", antiAliasing = 1 };
             AssetDatabase.CreateAsset(target, Root + "/Settings/Output.renderTexture");
-            var camera = new GameObject("Avatar Camera").AddComponent<Camera>();
+            var camera = new GameObject("Avatar Camera").AddComponent<UnityEngine.Camera>();
             camera.targetTexture = target; camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = Color.clear; camera.fieldOfView = 40;
             camera.allowHDR = false; camera.allowMSAA = false;
             camera.transform.SetPositionAndRotation(new Vector3(0, .92f, 3.35f), Quaternion.Euler(0,180,0));
             camera.GetUniversalAdditionalCameraData().renderPostProcessing = false;
-            var displayCamera = new GameObject("Display Camera").AddComponent<Camera>();
+            var displayCamera = new GameObject("Display Camera").AddComponent<UnityEngine.Camera>();
             displayCamera.cullingMask = 0; displayCamera.clearFlags = CameraClearFlags.SolidColor;
             displayCamera.backgroundColor = new Color(.09f,.1f,.12f); displayCamera.depth = 1;
             var rig = new GameObject("Studio Camera").AddComponent<StudioCamera>();

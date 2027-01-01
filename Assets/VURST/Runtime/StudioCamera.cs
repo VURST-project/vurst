@@ -7,12 +7,12 @@ namespace Vurst
     [DefaultExecutionOrder(10000)]
     public sealed class StudioCamera : MonoBehaviour
     {
-        [SerializeField] Camera _camera;
+        [SerializeField] UnityEngine.Camera _camera;
         public float Yaw { get; set; } = 180f;
         public float Pitch { get; set; } = 0f;
         public float Distance { get; set; } = 3.35f;
         public float Height { get; set; } = .92f;
-        public Camera Camera => _camera;
+        public UnityEngine.Camera Camera => _camera;
         public void SetBackground(bool transparent, Color color)
         {
             _camera.clearFlags = CameraClearFlags.SolidColor;

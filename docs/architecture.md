@@ -39,7 +39,7 @@ The SDK is a dependency boundary, not a process boundary. Start with trusted, ex
 
 | Capability | Target boundary | Current foundation |
 | --- | --- | --- |
-| Camera | Physical camera device enumeration, configuration and capture; virtual camera controls remain part of host composition | StudioCamera renders an avatar into a transparent texture; physical camera capture pending |
+| Camera | Physical camera device enumeration, configuration and capture; virtual camera controls remain part of host composition | StudioCamera renders an avatar into a transparent texture; independent service-camera supports explicit local capture, hardware verification pending |
 | Video | Frame/output lifecycle and transport adapters | KlakSpout sender wired to RGBA render texture; real receiver verification pending |
 | Audio | Device selection and local sample/level stream | MicrophoneLipSync implemented; live input unverified |
 | Post Effect | Explicit frame-in/frame-out render effects, preserve alpha when required | No provider yet |

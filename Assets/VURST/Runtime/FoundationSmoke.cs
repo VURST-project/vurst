@@ -25,6 +25,10 @@ namespace Vurst
                 !sender.keepAlpha || sender.sourceTexture != rig.Camera.targetTexture ||
                 ui.rootVisualElement.Q<Button>() == null)
             { Fail("Invalid initial wiring or capture not disabled."); yield break; }
+            var cameraToggle = ui.rootVisualElement.Q<Toggle>("camera-input-toggle");
+            if (cameraToggle == null || cameraToggle.value ||
+                FindFirstObjectByType<StudioUI>().LatestCameraFrame != null)
+            { Fail("Camera input must remain off until explicitly enabled."); yield break; }
             var vertices = new Vector3[21];
             var frame = new TrackingFrame(1,true,Quaternion.identity,2,vertices,null);
             vertices[0] = Vector3.one;

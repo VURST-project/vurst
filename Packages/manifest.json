@@ -12,7 +12,8 @@
     "com.unity.modules.audio": "1.0.0",
     "com.unity.modules.ui": "1.0.0",
     "com.unity.modules.uielements": "1.0.0",
-    "com.vurst.plugin-sdk": "https://github.com/VURST-project/plugin-sdk.git#1554bdb2963de6f4370791b2c8d9983694be5e09",
-    "com.vurst.service-audio": "https://github.com/VURST-project/service-audio.git#a22a65a1fdf1f65bba384b79c77970e561a79edf"
+    "com.vurst.plugin-sdk": "https://github.com/VURST-project/plugin-sdk.git#f5618f145af71188071b0eeacd26af49aa6e378c",
+    "com.vurst.service-audio": "https://github.com/VURST-project/service-audio.git#a22a65a1fdf1f65bba384b79c77970e561a79edf",
+    "com.vurst.service-camera": "https://github.com/VURST-project/service-camera.git#f14371220729daed4474af0796d4bb4b398dc705"
   }
 }

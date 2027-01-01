@@ -13,3 +13,5 @@ Windows実行ファイルはBuild/VURST.exe（生成物、コミット対象外�
 
 ## ライセンス
 VURSTの独自ソースとドキュメントはMIT。 [LICENSE.md](LICENSE.md) と [外部ソフトウェアの通知](THIRD_PARTY_NOTICES.md) を参照。
+
+カメラ入力は公式service-cameraパッケージ。Refreshからデバイスを選び、明示的に有効化する。フレームは次のセンシング接続用にメモリ内のみで扱い、カメラ映像自体はOBSに送らない。実機検証は明示的に行う。

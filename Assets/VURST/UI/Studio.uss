@@ -8,5 +8,5 @@
 .preview { flex-grow: 1; min-width: 0; background-color: #30343c; padding: 16px; }
 .frame { flex-grow: 1; min-height: 0; }
 #status { min-height: 32px; padding: 8px; border-top-width: 1px; border-top-color: #343942; white-space: normal; }
-.camera-debug-panel { flex-shrink: 0; height: 190px; padding: 8px; background-color: #22262d; border-top-width: 1px; border-top-color: #343942; }
+.camera-debug-panel { flex-shrink: 0; height: 230px; padding: 8px; background-color: #22262d; border-top-width: 1px; border-top-color: #343942; }
 .camera-debug-image { flex-grow: 1; min-height: 0; }

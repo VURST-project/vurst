@@ -13,11 +13,11 @@ namespace Vurst
         public static bool IsAvailable(string models) => Type.GetType(ProviderType) != null &&
             File.Exists(Path.Combine(models, "face_landmarker.task")) &&
             File.Exists(Path.Combine(models, "hand_landmarker.task"));
-        public static ISensingService Create(string models)
+        public static ISensingService Create(string models,int maxInputEdge=0)
         {
             var type = Type.GetType(ProviderType) ?? throw new InvalidOperationException("Install the optional Sensing package.");
             return (ISensingService)Activator.CreateInstance(type,
-                Path.Combine(models,"face_landmarker.task"),Path.Combine(models,"hand_landmarker.task"),null);
+                Path.Combine(models,"face_landmarker.task"),Path.Combine(models,"hand_landmarker.task"),null,maxInputEdge);
         }
     }
 
@@ -25,8 +25,10 @@ namespace Vurst
     {
         public SensingFrame Frame { get; }
         public float AspectRatio { get; }
-        public SensingSample(SensingFrame frame, float aspectRatio)
-        { Frame=frame ?? throw new ArgumentNullException(nameof(frame)); AspectRatio=aspectRatio; }
+        public double InferenceMilliseconds { get; }
+        public long ResultIndex { get; }
+        public SensingSample(SensingFrame frame,float aspectRatio,double inferenceMilliseconds=0,long resultIndex=0)
+        { Frame=frame ?? throw new ArgumentNullException(nameof(frame)); AspectRatio=aspectRatio;InferenceMilliseconds=inferenceMilliseconds;ResultIndex=resultIndex; }
     }
 
     /// <summary>One independent worker, one latest-frame mailbox, one latest result; no unbounded queues.
@@ -41,7 +43,7 @@ namespace Vurst
         string _status = "Tracking off";
         CameraFrame _pending;
         SensingSample _latest;
-        long _lastSubmitted = -1;
+        long _lastSubmitted = -1, _resultIndex;
         public SensingSession(Func<ISensingService> create) { _create=create ?? throw new ArgumentNullException(nameof(create)); }
         public bool Active { get { lock(_gate) return _active; } }
         public string Status { get { lock(_gate) return _status; } }
@@ -53,7 +55,7 @@ namespace Vurst
                 if(_disposed)throw new ObjectDisposedException(nameof(SensingSession));
                 if(_active)return true;
                 if(_worker!=null && !_worker.IsCompleted)return false;
-                _active=true;_pending=null;_latest=null;_lastSubmitted=-1;_status="Loading local tracking models...";
+                _active=true;_pending=null;_latest=null;_lastSubmitted=-1;_resultIndex=0;_status="Loading local tracking models...";
                 _workerFinished=false;_worker=Task.Run(Run);return true;
             }
         }
@@ -82,13 +84,15 @@ namespace Vurst
                         input=_pending;_pending=null;
                     }
                     if(input==null)continue;
+                    var timer=System.Diagnostics.Stopwatch.StartNew();
                     if(!service.TryProcess(input,out var frame)||frame==null)continue;
+                    double inferenceMs=timer.Elapsed.TotalMilliseconds;
                     float aspect=(input.RotationDegrees==90||input.RotationDegrees==270)
                         ? (float)input.Height/input.Width : (float)input.Width/input.Height;
                     lock(_gate)
                     {
                         if(!_active)break;
-                        _latest=new SensingSample(frame,aspect);
+                        _latest=new SensingSample(frame,aspect,inferenceMs,++_resultIndex);
                         _status=$"Face: {(frame.HasFace ? "yes" : "no")} / Hands: {frame.Hands.Count}";
                     }
                 }

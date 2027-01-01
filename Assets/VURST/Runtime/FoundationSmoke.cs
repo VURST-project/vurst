@@ -40,7 +40,21 @@ namespace Vurst
             CameraDebugPreview.CopyUpright(new CameraFrame(2,3,90,false,0,0,marker),corrected);
             byte[] expected={2,4,6,1,3,5};
             for(int i=0;i<6;i++)if(corrected[i*4]!=expected[i]){Fail("Camera preview orientation incorrect.");yield break;}
-            Debug.Log("VURST_CAMERA_DEBUG_PASS: native layout, default off, rotated pixels");
+            using(var debugPreview=new CameraDebugPreview())
+            {
+                for(int i=0;i<6;i++)marker[i*4]=(byte)((i+1)*36);
+                debugPreview.UpdateFrame(new CameraFrame(2,3,90,false,0,0,marker));
+                var gpu=debugPreview.Texture as RenderTexture;
+                if(!gpu){Fail("GPU preview shader unavailable.");yield break;}
+                var old=RenderTexture.active;RenderTexture.active=gpu;
+                var readback=new Texture2D(3,2,TextureFormat.RGBA32,false);
+                readback.ReadPixels(new Rect(0,0,3,2),0,0);readback.Apply();
+                RenderTexture.active=old;
+                var gpuPixels=readback.GetPixels32();Destroy(readback);
+                for(int i=0;i<6;i++)if(Mathf.Abs(gpuPixels[i].r-expected[i]*36)>4)
+                {Fail("GPU preview orientation or color incorrect: "+i+" value "+gpuPixels[i].r);yield break;}
+            }
+            Debug.Log("VURST_CAMERA_DEBUG_PASS: native layout, default off, CPU and GPU rotated pixels");
             var trackingToggle=ui.rootVisualElement.Q<Toggle>("tracking-toggle");
             if(trackingToggle==null||trackingToggle.value){Fail("Tracking must be off by default.");yield break;}
             var points=new SensingPoint[478];

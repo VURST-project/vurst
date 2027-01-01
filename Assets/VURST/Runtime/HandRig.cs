@@ -10,19 +10,21 @@ namespace Vurst
     /// imported neutral palm and finger geometry, not a fixed model-specific axis.</summary>
     public sealed class HandRig
     {
-        readonly struct Binding
+        sealed class Binding
         {
             public readonly Transform Bone;
             public readonly Quaternion Neutral;
             public readonly Vector3 Axis;
             public readonly int Index;
+            float _current;
             public Binding(Transform bone,Vector3 worldAxis,int index)
             { Bone=bone;Neutral=bone.localRotation;Axis=bone.InverseTransformDirection(worldAxis).normalized;Index=index; }
-            public void Apply(float angle) { if(Bone)Bone.localRotation=Neutral*Quaternion.AngleAxis(angle,Axis); }
+            public void Apply(float angle,float blend) { _current=Mathf.Lerp(_current,angle,blend);if(Bone)Bone.localRotation=Neutral*Quaternion.AngleAxis(_current,Axis); }
         }
         readonly List<Binding> _left=new List<Binding>(),_right=new List<Binding>();
         SensingSample _lastSample;
         bool _hasApplied;
+        HandPose _leftPose,_rightPose;
         public int LeftCount=>_left.Count;
         public int RightCount=>_right.Count;
         static readonly string[] Fingers={"Thumb","Index","Middle","Ring","Little"};
@@ -63,13 +65,16 @@ namespace Vurst
                 }
             }
         }
-        public void Apply(SensingSample sample)
+        public void Apply(SensingSample sample,float deltaTime=0)
         {
-            if(_hasApplied&&ReferenceEquals(sample,_lastSample))return;
-            _hasApplied=true;_lastSample=sample;
-            var left=HandPose.From(sample,HandSide.Left);var right=HandPose.From(sample,HandSide.Right);
-            foreach(var b in _left)b.Apply(left[b.Index]);
-            foreach(var b in _right)b.Apply(right[b.Index]);
+            if(!_hasApplied||!ReferenceEquals(sample,_lastSample))
+            {
+                _hasApplied=true;_lastSample=sample;
+                _leftPose=HandPose.From(sample,HandSide.Left);_rightPose=HandPose.From(sample,HandSide.Right);
+            }
+            float blend=sample==null||deltaTime<=0?1:1-Mathf.Exp(-25*deltaTime);
+            foreach(var b in _left)b.Apply(_leftPose[b.Index],blend);
+            foreach(var b in _right)b.Apply(_rightPose[b.Index],blend);
         }
     }
 }

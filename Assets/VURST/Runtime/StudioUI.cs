@@ -161,7 +161,7 @@ namespace Vurst
         {
             _sensing?.Dispose();
             _sensing=null;
-            if(_trackingWasActive&&_avatar&&_mic)_avatar.ApplyFace(default,_mic.Active);
+            if(_trackingWasActive&&_avatar&&_mic){_avatar.ApplyFace(default,_mic.Active);_avatar.ApplyHands(null);}
             _trackingWasActive=false;
             _capture?.Dispose();
             _capture = null;
@@ -198,6 +198,7 @@ namespace Vurst
                 var sample=_sensing.Latest;
                 if(!trackingActive||sample==null||Time.realtimeSinceStartupAsDouble-sample.Frame.TimestampSeconds>.75)sample=null;
                 _avatar.ApplyFace(FacePose.From(sample),_mic.Active);
+                _avatar.ApplyHands(sample);
             }
             _trackingWasActive=trackingActive;
             if (_mic.Active || (_micWasActive&&!trackingActive)) _avatar.SetMouth(_mic.Weight);

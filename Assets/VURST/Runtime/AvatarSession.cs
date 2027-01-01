@@ -13,6 +13,7 @@ namespace Vurst
         public bool IsLoading { get; private set; }
         bool _disposed;
         Transform _trackedHead;
+        HandRig _handRig;
         Quaternion _neutralHead;
 
         public async Task LoadAsync(string path)
@@ -35,6 +36,7 @@ namespace Vurst
                 var old = Avatar;
                 Avatar = candidate;
                 _trackedHead = null;
+                _handRig = null;
                 candidate = null;
                 if (old) { old.gameObject.SetActive(false); Destroy(old.gameObject); }
             }
@@ -70,6 +72,17 @@ namespace Vurst
                 if (_trackedHead) _neutralHead=_trackedHead.localRotation;
             }
             if (_trackedHead) _trackedHead.localRotation=_neutralHead*Quaternion.Euler(0,0,pose.Roll);
+        }
+
+        public void ApplyHands(SensingSample sample)
+        {
+            if(!Avatar)return;
+            if(_handRig==null)
+            {
+                if(sample==null)return;
+                _handRig=new HandRig(Avatar);
+            }
+            _handRig.Apply(sample);
         }
 
         void OnDestroy() { _disposed = true; }

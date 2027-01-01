@@ -185,7 +185,7 @@ namespace Vurst
             {Fail("Comparison remained active outside calibration.");yield break;}
             Debug.Log("VURST_CALIBRATION_COMPARISON_PASS: upright input aspect, calibrated projection, actual render pixels, isolated output, tab visibility");
             // Synthetic camera and worker exercise the same matched preview path, without opening hardware.
-            var previewState=new CameraLifecycleState{EmitFrames=true};
+            var previewState=new CameraLifecycleState{EmitFrames=true,ControlsEnabled=true};
             CameraSession MakePreviewCamera(int w,int h,int f)=>new CameraSession(new Vurst.Camera.CameraService(new CameraLifecycleDriver(previewState)));
             using(var previewSensing=new SensingSession(()=>new TrackingPreviewProvider()))
             {
@@ -202,6 +202,19 @@ namespace Vurst
                     studio.ToggleCameraFromHeader();studio.ToggleTrackingFromHeader();
                     double until=Time.realtimeSinceStartupAsDouble+5;
                     while((overlay.Frame==null||overlay.ImageRect.width<1)&&Time.realtimeSinceStartupAsDouble<until)yield return null;
+                    double controlsDeadline=Time.realtimeSinceStartupAsDouble+3;
+                    while(root.Q<IntegerField>("device-value-Exposure")==null&&Time.realtimeSinceStartupAsDouble<controlsDeadline)yield return null;
+                    var deviceValue=root.Q<IntegerField>("device-value-Exposure");
+                    var deviceApply=root.Q<Button>("device-apply-Exposure");
+                    if(deviceValue==null||deviceApply==null||previewState.ControlWrites!=0)
+                    {Fail("Device control capability discovery or write-free startup failed.");yield break;}
+                    deviceValue.value=7;yield return null;
+                    if(previewState.ControlWrites!=0){Fail("Editing a device value wrote before Apply.");yield break;}
+                    deviceApply.Focus();yield return null;
+                    using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=deviceApply;deviceApply.SendEvent(submit);}
+                    if(previewState.ControlWrites!=1||previewState.ControlValue!=7)
+                    {Fail("Explicit device Apply did not reach synthetic provider.");yield break;}
+                    Debug.Log("VURST_DEVICE_UI_PASS: native capability, no startup/edit writes, explicit Apply");
                     var detected=previewSensing.Latest;
                     if(detected?.Source==null||overlay.Frame==null||
                         detected.Source.Sequence!=detected.Frame.Sequence||detected.Source.TimestampSeconds!=detected.Frame.TimestampSeconds||
@@ -581,11 +594,21 @@ namespace Vurst
             if(smileWeights[smileLeftKey]!=0||smileWeights[smileRightKey]!=0)
             {Fail("Disabled smile channel retained expression.");yield break;}
             smileWeights.Remove(smileLeftKey);smileWeights.Remove(smileRightKey);
-            if(!AvatarSession.ApplySmile(smileWeights,pose,(k,v)=>smileWeights[k]=v)||Mathf.Abs(smileWeights[ExpressionKey.Happy]-.39f)>.001f)
-            {Fail("VRM Happy fallback was not attenuated.");yield break;}
-            AvatarSession.ApplySmile(smileWeights,default,(k,v)=>smileWeights[k]=v);
-            if(smileWeights[ExpressionKey.Happy]!=0)
-            {Fail("Lost tracking retained smile.");yield break;}
+            if(AvatarSession.ApplySmile(smileWeights,pose,(k,v)=>smileWeights[k]=v)||smileWeights[ExpressionKey.Happy]!=0)
+            {Fail("Whole-face Happy must not substitute for mouth-corner shape.");yield break;}
+            var smileMesh=new Mesh();smileMesh.vertices=new[]{new Vector3(-1,0,0),Vector3.zero,new Vector3(1,0,0)};
+            smileMesh.triangles=new[]{0,1,2};
+            var smileDelta=new[]{Vector3.up,Vector3.up,Vector3.up};
+            smileMesh.AddBlendShapeFrame("testJoy",100,smileDelta,new Vector3[3],new Vector3[3]);
+            if(!SmileShapeRig.TrySplit(smileMesh,0,Vector3.left,out var leftShape,out var rightShape))
+            {Fail("Runtime mouth shape split failed.");yield break;}
+            var splitLeft=new Vector3[3];var splitRight=new Vector3[3];
+            smileMesh.GetBlendShapeFrameVertices(leftShape,0,splitLeft,new Vector3[3],new Vector3[3]);
+            smileMesh.GetBlendShapeFrameVertices(rightShape,0,splitRight,new Vector3[3],new Vector3[3]);
+            if(splitLeft[0].y<.99f||splitRight[2].y<.99f||Mathf.Abs(splitLeft[1].y-.5f)>.001f||
+                Vector3.Distance(splitLeft[1]+splitRight[1],smileDelta[1])>.001f)
+            {Fail("Split smile weights did not preserve the original deltas.");yield break;}
+            Destroy(smileMesh);
             var adjustment=new CameraImageAdjustments();
             var inputFrame=new CameraFrame(2,1,90,true,555,1,new byte[]{32,96,192,255,32,96,192,128});
             if(!ReferenceEquals(adjustment.Apply(inputFrame),inputFrame))
@@ -618,7 +641,7 @@ namespace Vurst
             if(!calibration.TryGaze(measuredFrame,out var deadGaze)||deadGaze.sqrMagnitude>.0001f)
             {Fail("Gaze dead zone failed.");yield break;}
             calibration.GazeGain=1;calibration.GazeDeadZone=0;calibration.InvertGazeX=false;calibration.InvertGazeY=false;
-            Debug.Log("VURST_SMILE_GAZE_PASS: smile channels, attenuated Happy, reset, gaze gain, inversion and dead zone");
+            Debug.Log("VURST_SMILE_GAZE_PASS: smile channels, runtime shape split, no Happy fallback, gaze gain, inversion and dead zone");
             calibration.SetPlacement(12,60,-11,20,5,70,43,false);
             if(!calibration.CaptureNeutral(measuredFrame)||Quaternion.Angle(calibration.CorrectHead(measuredFrame.HeadRotation.Value),Quaternion.identity)>.1f||
                 !calibration.TryGaze(measuredFrame,out var neutralGaze)||neutralGaze.sqrMagnitude>.01f)
@@ -760,6 +783,44 @@ namespace Vurst
                 if(Quaternion.Angle(left.localRotation,neutralLeft)>.1f||Quaternion.Angle(right.localRotation,neutralRight)>.1f)
                 {Fail("Lost hand did not restore neutral pose.");yield break;}
                 Debug.Log("VURST_HAND_RIG_PASS: both index joints flex, target skeleton moves and resets");
+                // Body landmark retargeting drives normalised rig limbs without translating the avatar root.
+                var bodyPoints=new SensingBodyPoint[33];
+                void B(BodyLandmark index,float x,float y,float z)=>bodyPoints[(int)index]=new SensingBodyPoint(new SensingPoint(x,y,z),.99f,.99f);
+                B(BodyLandmark.LeftHip,.15f,0,0); B(BodyLandmark.RightHip,-.15f,0,0);
+                B(BodyLandmark.LeftShoulder,.24f,-.45f,0);B(BodyLandmark.RightShoulder,-.24f,-.45f,0);
+                B(BodyLandmark.LeftElbow,.40f,-.60f,0);B(BodyLandmark.LeftWrist,.42f,-.80f,0);
+                B(BodyLandmark.RightElbow,-.40f,-.25f,0);B(BodyLandmark.RightWrist,-.50f,-.10f,0);
+                B(BodyLandmark.LeftKnee,.25f,.34f,-.16f);B(BodyLandmark.LeftAnkle,.26f,.75f,0);
+                B(BodyLandmark.RightKnee,-.17f,.40f,0);B(BodyLandmark.RightAnkle,-.17f,.81f,0);
+                var bodyFrame=new SensingFrame(4,0,null,null,null,null,null,null,new SensedBody(bodyPoints,bodyPoints));
+                var bodySample=new SensingSample(bodyFrame,1);
+                var upperArm=control.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                var upperLeg=control.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+                var armNeutral=upperArm.localRotation;var legNeutral=upperLeg.localRotation;var rootPosition=session.Avatar.transform.position;
+                session.ApplyBody(bodySample,new CameraCalibration(),0,25);
+                if(Quaternion.Angle(armNeutral,upperArm.localRotation)<15||Quaternion.Angle(legNeutral,upperLeg.localRotation)<5||
+                    Vector3.Distance(rootPosition,session.Avatar.transform.position)>.001f)
+                {Fail("Body limb retargeting or root isolation failed.");yield break;}
+                session.ApplyBody(null,new CameraCalibration(),0,25);
+                if(Quaternion.Angle(armNeutral,upperArm.localRotation)>.01f||Quaternion.Angle(legNeutral,upperLeg.localRotation)>.01f)
+                {Fail("Body lost detection did not reset limbs.");yield break;}
+                Debug.Log("VURST_BODY_RIG_PASS: estimated arm and leg orientation, root isolation, lost-body reset");
+                // If the loaded model has a mouth-only morph, verify local shape values on the live renderer.
+                if(session.SmileBinding=="左右シェイプ")
+                {
+                    session.ApplyFace(pose,false);yield return new WaitForEndOfFrame();
+                    bool smileApplied=false;
+                    foreach(var renderer in session.Avatar.GetComponentsInChildren<SkinnedMeshRenderer>())
+                    {
+                        var mesh=renderer.sharedMesh;if(!mesh)continue;
+                        int li=mesh.GetBlendShapeIndex("__VURST_Smile_Left"),ri=mesh.GetBlendShapeIndex("__VURST_Smile_Right");
+                        if(li>=0&&ri>=0&&Mathf.Abs(renderer.GetBlendShapeWeight(li)-80)<.1f&&Mathf.Abs(renderer.GetBlendShapeWeight(ri)-40)<.1f)smileApplied=true;
+                    }
+                    if(!smileApplied){Fail("Loaded avatar runtime split smile did not reach render mesh.");yield break;}
+                    session.ApplyFace(default,false);yield return new WaitForEndOfFrame();
+                    Debug.Log("VURST_SMILE_SHAPE_PASS: runtime-only split morph applied to loaded model");
+                }
+
                 rig.SetBackground(true,Color.clear);
                 for (int i=0;i<8;i++) yield return new WaitForEndOfFrame();
                 var old = RenderTexture.active;
@@ -840,15 +901,26 @@ namespace Vurst
         {
             internal bool Busy;
             internal int Starts;
-            internal bool EmitFrames;
+            internal bool EmitFrames,ControlsEnabled;
+            internal int ControlWrites,ControlValue=5;
         }
-        sealed class CameraLifecycleDriver : Vurst.Camera.ICameraDriver,Vurst.Camera.ICameraStatusProvider
+        sealed class CameraLifecycleDriver : Vurst.Camera.ICameraDriver,Vurst.Camera.ICameraStatusProvider,Vurst.Camera.ICameraControlProvider
         {
             readonly CameraLifecycleState _state;
             public CameraLifecycleDriver(CameraLifecycleState state)=>_state=state;
             public bool IsRunning{get;private set;}
             public bool IsStopping=>!IsRunning&&_state.Busy;
             public string CameraStatus=>IsRunning?"Active":IsStopping?"Stopping":"Off";
+            public System.Collections.Generic.IReadOnlyList<Vurst.Camera.CameraControlInfo> Controls=>IsRunning&&_state.ControlsEnabled?
+                new[]{new Vurst.Camera.CameraControlInfo(Vurst.Camera.CameraControlKind.Exposure,0,10,1,5,_state.ControlValue,Vurst.Camera.CameraControlMode.Manual,true,true)}:
+                Array.Empty<Vurst.Camera.CameraControlInfo>();
+            public string ControlStatus=>_state.ControlWrites>0?"Camera control applied":"";
+            public bool TrySetControl(Vurst.Camera.CameraControlKind kind,int value,Vurst.Camera.CameraControlMode mode)
+            {
+                if(!IsRunning||!_state.ControlsEnabled||kind!=Vurst.Camera.CameraControlKind.Exposure)return false;
+                _state.ControlValue=value;_state.ControlWrites++;return true;
+            }
+
             public System.Collections.Generic.IReadOnlyList<CameraDevice> ListDevices()=>new[]{new CameraDevice("synthetic","Synthetic Camera")};
             public bool TryStart(string id)
             {

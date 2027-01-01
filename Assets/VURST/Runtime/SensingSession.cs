@@ -13,11 +13,12 @@ namespace Vurst
         public static bool IsAvailable(string models) => Type.GetType(ProviderType) != null &&
             File.Exists(Path.Combine(models, "face_landmarker.task")) &&
             File.Exists(Path.Combine(models, "hand_landmarker.task"));
-        public static ISensingService Create(string models,int maxInputEdge=0)
+        public static bool BodyAvailable(string models)=>File.Exists(Path.Combine(models,"pose_landmarker_lite.task"));
+        public static ISensingService Create(string models,int maxInputEdge=0,bool body=false)
         {
             var type = Type.GetType(ProviderType) ?? throw new InvalidOperationException("Install the optional Sensing package.");
             return (ISensingService)Activator.CreateInstance(type,
-                Path.Combine(models,"face_landmarker.task"),Path.Combine(models,"hand_landmarker.task"),null,maxInputEdge);
+                Path.Combine(models,"face_landmarker.task"),Path.Combine(models,"hand_landmarker.task"),null,maxInputEdge,body?Path.Combine(models,"pose_landmarker_lite.task"):null);
         }
     }
 

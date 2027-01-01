@@ -9,11 +9,11 @@ namespace Vurst
     public sealed class StudioSettings
     {
         public int version=1;
-        public string avatarPath="", cameraId="";
+        public string avatarPath="", cameraId="",smileShape="";
         public string[] avatarHistory=Array.Empty<string>();
         public int captureWidth=640,captureFps=30,sensingEdge=640,sensingFps=30,outputWidth=1920,renderFps=60,activeTab=0;
         public bool transparent=true,orthographic=false,preview=false,autoFov=true,mirror=false,inspectorVisible=true;
-        public bool head=true,gaze=true,blink=true,hands=true,smile=true,gazeInvertX=false,gazeInvertY=false;
+        public bool head=true,gaze=true,blink=true,hands=true,body=false,smile=true,gazeInvertX=false,gazeInvertY=false;
         public float gazeGain=.65f,gazeDeadZone=.04f,smileGain=1;
         public Vector4 inputAdjustment=new Vector4(0,1,1,1);
         public Color background=new Color(.12f,.15f,.18f,1);
@@ -27,7 +27,7 @@ namespace Vurst
         static int OneOf(int v,int fallback,params int[] accepted)=>Array.IndexOf(accepted,v)>=0?v:fallback;
         public void Sanitize()
         {
-            avatarPath=avatarPath??"";cameraId=cameraId??"";
+            avatarPath=avatarPath??"";cameraId=cameraId??"";smileShape=smileShape??"";
             avatarHistory=AvatarHistory.Normalize(avatarPath,avatarHistory);
             captureWidth=OneOf(captureWidth,640,320,640,1280,1920);captureFps=OneOf(captureFps,30,15,30,60);
             sensingEdge=OneOf(sensingEdge,640,320,480,640,1280,0);sensingFps=OneOf(sensingFps,30,10,15,30,60);

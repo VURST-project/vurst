@@ -26,14 +26,15 @@ if($Disable) {
     $null=Get-Asset 'com.github.homuler.mediapipe-0.16.3.tgz' 'https://github.com/homuler/MediaPipeUnityPlugin/releases/download/v0.16.3/com.github.homuler.mediapipe-0.16.3.tgz' 'CC3E77A219E0B99618AE3BE64C31A566197DEEDC69C1E136ACF52D65D7CF2E79'
     $face=Get-Asset 'face_landmarker.task' 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task' '64184E229B263107BC2B804C6625DB1341FF2BB731874B0BCC2FE6544E0BC9FF'
     $hand=Get-Asset 'hand_landmarker.task' 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task' 'FBC2A30080C3C557093B5DDFC334698132EB341044CCEE322CCF8BCF3607CDE1'
-    foreach($file in @($face,$hand)){
+    $pose=Get-Asset 'pose_landmarker_lite.task' 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' '59929E1D1EE95287735DDD833B19CF4AC46D29BC7AFDDBBF6753C459690D574A'
+    foreach($file in @($face,$hand,$pose)){
         $target=Join-Path $models ([IO.Path]::GetFileName($file))
         if(Test-Path -LiteralPath $target){
             if((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw "Existing local model differs: $target"}
         } else { Copy-Item -LiteralPath $file -Destination $target }
     }
     $data.dependencies | Add-Member -Force NoteProperty 'com.github.homuler.mediapipe' 'file:../ThirdPartyCache/com.github.homuler.mediapipe-0.16.3.tgz'
-    $data.dependencies | Add-Member -Force NoteProperty 'com.vurst.service-sensing' 'https://github.com/VURST-project/service-sensing.git#60796bfb6b13603516a5336fb9abed0fa1b38002'
+    $data.dependencies | Add-Member -Force NoteProperty 'com.vurst.service-sensing' 'https://github.com/VURST-project/service-sensing.git#2472f6d14523d850852f5bce001eb65ce1952067'
     $data.dependencies | Add-Member -Force NoteProperty 'com.unity.modules.assetbundle' '1.0.0'
 }
 $data | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifest -Encoding UTF8

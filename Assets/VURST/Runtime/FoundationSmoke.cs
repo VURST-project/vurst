@@ -184,6 +184,95 @@ namespace Vurst
             if(comparisonPanel.style.display.value!=DisplayStyle.None||raw.image!=null)
             {Fail("Comparison remained active outside calibration.");yield break;}
             Debug.Log("VURST_CALIBRATION_COMPARISON_PASS: upright input aspect, calibrated projection, actual render pixels, isolated output, tab visibility");
+            // Synthetic camera and worker exercise the same matched preview path, without opening hardware.
+            var previewState=new CameraLifecycleState{EmitFrames=true};
+            CameraSession MakePreviewCamera(int w,int h,int f)=>new CameraSession(new Vurst.Camera.CameraService(new CameraLifecycleDriver(previewState)));
+            using(var previewSensing=new SensingSession(()=>new TrackingPreviewProvider()))
+            {
+                var previewToggle=root.Q<Toggle>("camera-debug-toggle");
+                var overlayToggle=root.Q<Toggle>("tracking-preview-toggle");
+                var overlay=root.Q<TrackingPreviewOverlay>("tracking-preview-overlay");
+                var data=root.Q<Label>("tracking-preview-data");
+                bool previousPreview=previewToggle.value;
+                studio.InstallTestCamera(MakePreviewCamera(640,480,30),MakePreviewCamera);
+                studio.InstallTestSensing(previewSensing,()=>true);
+                try
+                {
+                    previewToggle.value=true;overlayToggle.value=true;
+                    studio.ToggleCameraFromHeader();studio.ToggleTrackingFromHeader();
+                    double until=Time.realtimeSinceStartupAsDouble+5;
+                    while((overlay.Frame==null||overlay.ImageRect.width<1)&&Time.realtimeSinceStartupAsDouble<until)yield return null;
+                    var detected=previewSensing.Latest;
+                    if(detected?.Source==null||overlay.Frame==null||
+                        detected.Source.Sequence!=detected.Frame.Sequence||detected.Source.TimestampSeconds!=detected.Frame.TimestampSeconds||
+                        overlay.Frame.FaceLandmarks.Count!=3||overlay.Frame.Hands.Count!=1||
+                        raw.image==null||Mathf.Abs((float)raw.image.width/raw.image.height-.75f)>.01f||
+                        data.style.display.value!=DisplayStyle.Flex||!data.text.Contains("頭部")||!data.text.Contains("3"))
+                    {Fail("Tracking preview did not display matched rotated source and applied values.");yield break;}
+                    if(!TrackingPreviewOverlay.TryProject(overlay.ImageRect,new SensingPoint(.5f,.5f,0),out var markerCenter)||
+                        Vector2.Distance(markerCenter,overlay.ImageRect.center)>.01f||
+                        TrackingPreviewOverlay.TryProject(overlay.ImageRect,new SensingPoint(-.1f,.5f,0),out _))
+                    {Fail("Tracking landmark letterbox transform failed.");yield break;}
+                    // Render actual UI geometry to a transient offscreen panel. No real camera pixels.
+                    var panel=ui.panelSettings;var original=panel.targetTexture;
+                    var target=new RenderTexture(Screen.width,Screen.height,24,RenderTextureFormat.ARGB32);target.Create();
+                    panel.targetTexture=target;
+                    try
+                    {
+                        for(int i=0;i<5;i++)yield return new WaitForEndOfFrame();
+                        var local=overlay.ImageRect.center;var logical=overlay.LocalToWorld(local);
+                        var pixel=new Vector2(logical.x*target.width/root.worldBound.width,logical.y*target.height/root.worldBound.height);
+                        bool found=false;
+                        for(int x=-2;x<=2&&!found;x++)for(int y=-2;y<=2&&!found;y++)
+                        {
+                            var color=Read(target,Mathf.Clamp(Mathf.RoundToInt(pixel.x)+x,0,target.width-1),
+                                Mathf.Clamp(target.height-1-Mathf.RoundToInt(pixel.y)+y,0,target.height-1));
+                            found=color.g>.55f&&color.b>.4f&&color.r<.5f;
+                        }
+                        var args=Environment.GetCommandLineArgs();int previewDir=Array.IndexOf(args,"-vurst-overlay-preview-dir");
+                        if(previewDir>=0&&previewDir+1<args.Length){
+                            System.IO.Directory.CreateDirectory(args[previewDir+1]);
+                            var old=RenderTexture.active;RenderTexture.active=target;
+                            var image=new Texture2D(target.width,target.height,TextureFormat.RGBA32,false);
+                            image.ReadPixels(new Rect(0,0,target.width,target.height),0,0);image.Apply();RenderTexture.active=old;
+                            System.IO.File.WriteAllBytes(System.IO.Path.Combine(args[previewDir+1],"tracking.png"),image.EncodeToPNG());Destroy(image);
+                        }
+                        Debug.Log($"VURST_TRACKING_PREVIEW_BOUNDS root={root.worldBound} overlay={overlay.worldBound} image={overlay.ImageRect} pixel={pixel} target={target.width}x{target.height}");
+                        if(!found){Fail("Tracking overlay landmark did not render over matched preview.");yield break;}
+                    }
+                    finally{panel.targetTexture=original;target.Release();Destroy(target);}
+                    detected=previewSensing.Latest;
+                    if(studio.TryShowTrackingPreview(detected,default,detected.Frame.TimestampSeconds+1)||overlay.Frame!=null)
+                    {Fail("Stale tracking result remained visible.");yield break;}
+                    yield return null;
+                    overlayToggle.value=false;
+                    if(overlay.Frame!=null||data.style.display.value!=DisplayStyle.None)
+                    {Fail("Tracking preview toggle did not clear overlay.");yield break;}
+                    overlayToggle.value=true;yield return null;
+                    studio.SelectTab(3);yield return null;
+                    if(overlay.Frame!=null||data.style.display.value!=DisplayStyle.None||sender.sourceTexture!=rig.Camera.targetTexture)
+                    {Fail("Tracking overlay leaked into calibration or changed Spout target.");yield break;}
+                    studio.SelectTab(2);yield return null;
+                    var cropEdit=root.Q<Button>("crop-edit");cropEdit.Focus();yield return null;
+                    using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=cropEdit;cropEdit.SendEvent(submit);}
+                    if(overlay.Frame!=null||overlayToggle.style.display.value!=DisplayStyle.None)
+                    {Fail("Tracking overlay interfered with crop editing.");yield break;}
+                    using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=cropEdit;cropEdit.SendEvent(submit);}
+                    studio.ToggleTrackingFromHeader();
+                    if(overlay.Frame!=null||data.style.display.value!=DisplayStyle.None)
+                    {Fail("Tracking stop retained overlay data.");yield break;}
+                    Debug.Log("VURST_TRACKING_PREVIEW_PASS: matched rotated source, face and hand points, applied values, rendered pixels, stale/stop/toggle/tab isolation");
+                }
+                finally
+                {
+                    studio.ToggleCameraFromHeader();previewSensing.Stop();
+                    System.Threading.SpinWait.SpinUntil(()=>!previewSensing.IsStopping,3000);
+                    studio.InstallTestSensing(null,null);
+                    previewState.Busy=false;studio.InstallTestCamera(new CameraSession(),(w,h,f)=>new CameraSession(w,h,f));
+                    previewToggle.value=previousPreview;
+                }
+            }
+
             // Exercise the same UI event paths as editable fields and keyboard commands.
             studio.SelectTab(3);
             for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
@@ -713,6 +802,7 @@ namespace Vurst
         {
             internal bool Busy;
             internal int Starts;
+            internal bool EmitFrames;
         }
         sealed class CameraLifecycleDriver : Vurst.Camera.ICameraDriver,Vurst.Camera.ICameraStatusProvider
         {
@@ -727,8 +817,32 @@ namespace Vurst
                 if(_state.Busy||id!="synthetic")return false;
                 _state.Starts++;IsRunning=true;return true;
             }
-            public bool TryReadFrame(out CameraFrame frame){frame=null;return false;}
+            long _sequence;double _next;
+            readonly byte[] _pixels=new byte[160*120*4];
+            public bool TryReadFrame(out CameraFrame frame){
+                frame=null;double now=Time.realtimeSinceStartupAsDouble;
+                if(!IsRunning||!_state.EmitFrames||now<_next)return false;
+                _next=now+.04;frame=new CameraFrame(160,120,90,false,++_sequence,now,_pixels);return true;
+            }
             public void Stop(){if(IsRunning){IsRunning=false;_state.Busy=true;}}
+            public void Dispose()=>Stop();
+        }
+        sealed class TrackingPreviewProvider:ISensingService
+        {
+            public ServiceDescriptor Descriptor {get;}=new ServiceDescriptor("test.preview",new Version(0,1,0),new Version(0,1,0),"sensing.frame");
+            public bool IsRunning{get;private set;}
+            public bool TryStart(){IsRunning=true;return true;}
+            public bool TryProcess(CameraFrame input,out SensingFrame result)
+            {
+                var face=new[]{new SensingPoint(.5f,.5f,0),new SensingPoint(.4f,.4f,0),new SensingPoint(.6f,.4f,0)};
+                var hand=new SensingPoint[21];hand[0]=new SensingPoint(.75f,.83f,0);
+                for(int f=0;f<5;f++)for(int j=0;j<4;j++)
+                    hand[1+f*4+j]=new SensingPoint(.58f+f*.07f,.78f-j*.06f,0);
+                var expressions=new System.Collections.Generic.Dictionary<string,float>{{"jawOpen",.5f},{"eyeBlinkLeft",.25f}};
+                result=new SensingFrame(input.Sequence,input.TimestampSeconds,face,expressions,new[]{new SensedHand(HandSide.Right,.95f,hand)});
+                return IsRunning;
+            }
+            public void Stop(){IsRunning=false;}
             public void Dispose()=>Stop();
         }
         sealed class TrackingHeaderProvider:ISensingService

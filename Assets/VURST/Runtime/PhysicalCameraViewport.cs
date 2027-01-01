@@ -117,16 +117,16 @@ namespace Vurst
             for(int i=0;i<3;i++)
             {
                 int index=i;
-                var button=i==2?SceneNavigationButton.Create(false,"手のひら Q",()=>SetMode(index)):
-                    new Button(()=>SetMode(index)){text=i==0?"移動 W":"回転 E",tooltip=i==0?"軸をドラッグして移動":"リングをドラッグして回転"};
+                var button=i==2?SceneNavigationButton.Create(SceneNavigationButton.Tool.Hand,"手のひら：視点の平行移動","Q",()=>SetMode(index)):
+                    i==0?SceneNavigationButton.Create(SceneNavigationButton.Tool.Move,"物理カメラの配置移動","W",()=>SetMode(index)):
+                    SceneNavigationButton.Create(SceneNavigationButton.Tool.Rotate,"物理カメラの配置回転","E",()=>SetMode(index));
                 button.name=i==2?"calibration-hand":i==0?"calibration-move":"calibration-rotate";
-                button.AddToClassList("physical-gizmo-mode");SceneNavigationButton.Style(button);
-                _modeButtons[i]=button;
+                button.AddToClassList("physical-gizmo-mode");_modeButtons[i]=button;
             }
             tools.Add(_modeButtons[2]);tools.Add(_modeButtons[0]);tools.Add(_modeButtons[1]);
             SceneNavigationButton.Separator(tools);
-            var frame=SceneNavigationButton.Create(true,"フォーカス F",FramePlacement);frame.name="calibration-frame";tools.Add(frame);
-            var reset=new Button(ResetView){text="リセット"};reset.name="calibration-reset";SceneNavigationButton.Style(reset);tools.Add(reset);
+            var frame=SceneNavigationButton.Create(SceneNavigationButton.Tool.Frame,"物理カメラの配置にフォーカス","F",FramePlacement);frame.name="calibration-frame";tools.Add(frame);
+            var reset=SceneNavigationButton.Create(SceneNavigationButton.Tool.Reset,"校正ビューの視点をリセット",null,ResetView);reset.name="calibration-reset";tools.Add(reset);
             Element.Add(tools);
             var hint=new Label("物理カメラ   /   ローカル");
             hint.pickingMode=PickingMode.Ignore;

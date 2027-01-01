@@ -17,8 +17,8 @@ namespace Vurst
         [SerializeField] SpoutSender _sender;
         [SerializeField] RenderTexture _output;
         [SerializeField] StyleSheet _style;
-        Label _status, _meter, _renderMetric, _cameraBadge, _micBadge, _spoutBadge, _calibrationState;
-        Button _cameraHeaderButton,_micHeaderButton,_spoutHeaderButton,_inspectorToggle;
+        Label _status, _meter, _renderMetric, _cameraBadge, _trackingBadge, _micBadge, _spoutBadge, _calibrationState;
+        Button _cameraHeaderButton,_trackingHeaderButton,_micHeaderButton,_spoutHeaderButton,_inspectorToggle;
         Toggle _micToggle,_spoutToggle;
         VisualElement _inspector,_keyRoot;
         bool _inspectorVisible=true,_shutdownRequested,_quitReady,_quitInterceptEnabled,_spoutDrainDone;
@@ -168,6 +168,7 @@ namespace Vurst
         static readonly int[] OutputWidths={960,1280,1920,2560};
         static readonly int[] OutputHeights={540,720,1080,1440};
         SensingSession _sensing;
+        System.Func<bool> _sensingAvailable;
         Toggle _trackingToggle;
         Label _trackingStatus;
         bool _trackingWasActive;
@@ -233,12 +234,23 @@ namespace Vurst
             SyncCaptureHeader();
         }
         internal void ToggleCameraFromHeader()=>ToggleFromHeader(_captureToggle);
-        void SyncCaptureHeader()
+        internal void ToggleTrackingFromHeader()=>ToggleFromHeader(_trackingToggle);
+        internal void SyncCaptureHeader()
         {
             if(_cameraHeaderButton==null)return;
             SetCaptureIndicator(_cameraHeaderButton,_cameraBadge,"カメラ",_capture?.Active??false,!_shutdownRequested&&_captureToggle!=null&&_captureToggle.enabledSelf);
             if(_cameraStartQueued)_cameraBadge.text="カメラ 起動待ち";
             else if(_capture?.IsStopping??false)_cameraBadge.text="カメラ 停止中";
+            if(_trackingHeaderButton!=null&&_trackingToggle!=null)
+            {
+                bool active=_sensing?.Active??false,stopping=_sensing?.IsStopping??false;
+                bool cameraReady=_capture?.Active??false,available=_sensingAvailable?.Invoke()??false;
+                bool enabled=!_shutdownRequested&&!stopping&&(active||(cameraReady&&available));
+                SetCaptureIndicator(_trackingHeaderButton,_trackingBadge,"トラッキング",active,enabled);
+                if(stopping)_trackingBadge.text="トラッキング 停止中";
+                _trackingHeaderButton.tooltip=stopping?"停止処理中":!available?"モデル未導入":!cameraReady?"カメラをONにしてください":"トラッキングのON/OFF";
+                _trackingToggle.SetEnabled(enabled);
+            }
             SetCaptureIndicator(_micHeaderButton,_micBadge,"マイク",_mic&&_mic.Active,!_shutdownRequested&&_micToggle!=null&&_micToggle.enabledSelf);
             SetCaptureIndicator(_spoutHeaderButton,_spoutBadge,"Spout",_sender&&_sender.enabled,!_shutdownRequested&&_spoutToggle!=null&&_spoutToggle.enabledSelf);
         }
@@ -609,9 +621,10 @@ namespace Vurst
             if(bold)brand.style.unityFontDefinition=FontDefinition.FromFont(bold);header.Add(brand);
             var spacer=new VisualElement();spacer.style.flexGrow=1;header.Add(spacer);
             _cameraHeaderButton=CaptureHeader("header-camera-toggle","カメラ",ToggleCameraFromHeader,out _cameraBadge);
+            _trackingHeaderButton=CaptureHeader("header-tracking-toggle","トラッキング",ToggleTrackingFromHeader,out _trackingBadge);
             _micHeaderButton=CaptureHeader("header-mic-toggle","マイク",()=>ToggleFromHeader(_micToggle),out _micBadge);
             _spoutHeaderButton=CaptureHeader("header-spout-toggle","Spout",()=>ToggleFromHeader(_spoutToggle),out _spoutBadge);
-            header.Add(_cameraHeaderButton);header.Add(_micHeaderButton);header.Add(_spoutHeaderButton);
+            header.Add(_cameraHeaderButton);header.Add(_trackingHeaderButton);header.Add(_micHeaderButton);header.Add(_spoutHeaderButton);
             root.Add(header);
             var tabs=new VisualElement();tabs.AddToClassList("tabs");root.Add(tabs);
             var body = new VisualElement(); body.AddToClassList("body"); root.Add(body);
@@ -701,19 +714,20 @@ namespace Vurst
             var sensingRate=Choice(side,"推論FPS",new[]{"10","15","30","60"},2);_sensingRateChoice=sensingRate;
             sensingRate.RegisterValueChangedCallback(_=>{_sensingRate=SensingRates[sensingRate.index];_nextSensingSubmit=0;});
             _sensing=new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge));
+            _sensingAvailable=()=>SensingProvider.IsAvailable(_models);
             _trackingToggle=new Toggle("トラッキング") { name="tracking-toggle" }; side.Add(_trackingToggle);
-            _trackingStatus=new Label(SensingProvider.IsAvailable(_models)?"OFF":"モデル未導入") { name="tracking-status" };side.Add(_trackingStatus);
+            _trackingStatus=new Label(_sensingAvailable()?"OFF":"モデル未導入") { name="tracking-status" };side.Add(_trackingStatus);
             _contextTips.Attach(side,_trackingToggle,"カメラをONにしてから有効にします。");
             _trackingToggle.RegisterValueChangedCallback(evt=>{
-                if(!evt.newValue){_sensing.Stop();_trackingStatus.text="OFF";_sensingResolution.SetEnabled(true);return;}
+                if(!evt.newValue){_sensing.Stop();_trackingStatus.text="OFF";_sensingResolution.SetEnabled(true);SyncCaptureHeader();return;}
                 _sensingEdge=SensingEdges[_sensingResolution.index];
-                if(!_capture.Active||!SensingProvider.IsAvailable(_models)||!_sensing.TryStart()){
+                if(!_capture.Active||!_sensingAvailable()||!_sensing.TryStart()){
                     _trackingToggle.SetValueWithoutNotify(false);
-                    _trackingStatus.text=!SensingProvider.IsAvailable(_models)?"モデル未導入":!_capture.Active?"カメラをONにしてください":"停止中";
-                    return;
+                    _trackingStatus.text=!_sensingAvailable()?"モデル未導入":!_capture.Active?"カメラをONにしてください":"停止中";
+                    SyncCaptureHeader();return;
                 }
                 _nextSensingSubmit=0;_lastResultIndex=0;_sensingResolution.SetEnabled(false);
-                _trackingStatus.text=_sensing.Status;
+                _trackingStatus.text=_sensing.Status;SyncCaptureHeader();
             });
             var channels=Section(tracking,"部位・平滑化");
             _headChannel=new Toggle("頭部"){value=true};_gazeChannel=new Toggle("視線"){value=true};_blinkChannel=new Toggle("瞬き・顎"){value=true};_handChannel=new Toggle("手指"){value=true};
@@ -997,6 +1011,12 @@ namespace Vurst
             for(int i=0;i<_devices.Count;i++)if(_devices[i].Id==id){_deviceChoice.index=i;return true;}
             return false;
         }
+        internal void InstallTestSensing(SensingSession session,System.Func<bool> available)
+        {
+            _sensing?.Dispose();_sensing=session??new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge));
+            _sensingAvailable=available??(()=>SensingProvider.IsAvailable(_models));
+            _trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);SyncCaptureHeader();
+        }
         internal void InstallTestCamera(CameraSession session,System.Func<int,int,int,CameraSession> factory)
         {
             _capture.Dispose();_capture=session;_cameraSessionFactory=factory;
@@ -1108,7 +1128,7 @@ namespace Vurst
             {
                 if(!trackingActive)
                 {
-                    _trackingStatus.text=_sensing.Status;_trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);
+                    _trackingStatus.text=_sensing.Status;_trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);SyncCaptureHeader();
                 }
                 else if(now>=_nextSensingSubmit)
                 {

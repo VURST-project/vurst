@@ -5,8 +5,6 @@ using Vurst.PluginSdk;
 using UniVRM10;
 using UnityEngine;
 using UnityEngine.UIElements;
-using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 
 namespace Vurst
 {
@@ -228,17 +226,13 @@ namespace Vurst
             if(studio.UndoEdit(true)){Fail("Redo branch was not cleared after fresh edit.");yield break;}
             studio.SelectTab(2);
             Debug.Log("VURST_EDIT_HISTORY_PASS: field undo/redo, grouped drag, redo invalidation");
-            // Flight rotates around the camera, not the orbit target, and diagonal input is normalized.
-            var flightPosition=rig.Position;var flightRotation=rig.Rotation;
-            rig.Look(new Vector2(90,20));
-            if(Vector3.Distance(flightPosition,rig.Position)>.001f||Quaternion.Angle(flightRotation,rig.Rotation)<5)
-            {Fail("Free look moved the camera or did not rotate.");yield break;}
-            var travel=SceneFlythrough.Movement(rig.Rotation,new Vector3(1,1,1),2,.05f,false);
-            var fast=SceneFlythrough.Movement(rig.Rotation,new Vector3(1,1,1),2,.05f,true);
-            rig.Translate(travel);
-            if(Mathf.Abs(travel.magnitude-.1f)>.001f||Mathf.Abs(fast.magnitude-.3f)>.001f||
-                Vector3.Distance(rig.Position,flightPosition+travel)>.001f)
-            {Fail("Flythrough translation normalization or acceleration failed.");yield break;}
+            // A panned view still orbits around the subject, without changing its screen offset.
+            var anchor=new Vector3(0,.92f,0);
+            rig.Pan(new Vector2(80,35));
+            var initialLocal=Quaternion.Inverse(rig.Rotation)*(anchor-rig.Position);
+            rig.OrbitAround(new Vector2(90,20),anchor);
+            if(Vector3.Distance(initialLocal,Quaternion.Inverse(rig.Rotation)*(anchor-rig.Position))>.001f)
+            {Fail("Target-centered orbit changed subject framing.");yield break;}
             rig.ResetPose();
             studio.SelectTab(0);keyTarget=root.Q(className:"viewport");keyTarget.Focus();yield return null;
             rig.Pan(new Vector2(140,100));Key(KeyCode.F);
@@ -252,42 +246,36 @@ namespace Vurst
             }
             if(!CompactTool(handTool,"Q")||!CompactTool(frameTool,"F"))
             {Fail("Scene hand/frame icon or shortcut badge missing.");yield break;}
-            // Dispatch right-button UI events in both projections. No desktop input injection.
-            void RightButton(VisualElement view,bool down)
+            // Exercise right and Alt-left drags in both projections using UI events.
+            void OrbitDrag(VisualElement view,int button,bool alt=false)
             {
-                var evt=new Event{type=down?EventType.MouseDown:EventType.MouseUp,button=1,mousePosition=view.worldBound.center};
-                if(down){using var pointerEvent=PointerDownEvent.GetPooled(evt);pointerEvent.target=view;view.SendEvent(pointerEvent);}
-                else{using var pointerEvent=PointerUpEvent.GetPooled(evt);pointerEvent.target=view;view.SendEvent(pointerEvent);}
+                var start=view.worldBound.center;
+                var end=start+new Vector2(60,20);
+                var modifiers=alt?EventModifiers.Alt:EventModifiers.None;
+                var evt=new Event{type=EventType.MouseDown,button=button,mousePosition=start,modifiers=modifiers};
+                using(var pointerEvent=PointerDownEvent.GetPooled(evt)){pointerEvent.target=view;view.SendEvent(pointerEvent);}
+                var drag=new Event{type=EventType.MouseDrag,button=button,mousePosition=end,delta=end-start,modifiers=modifiers};
+                using(var pointerEvent=PointerMoveEvent.GetPooled(drag)){pointerEvent.target=view;view.SendEvent(pointerEvent);}
+                var up=new Event{type=EventType.MouseUp,button=button,mousePosition=end,modifiers=modifiers};
+                using(var pointerEvent=PointerUpEvent.GetPooled(up)){pointerEvent.target=view;view.SendEvent(pointerEvent);}
             }
-            rig.Orthographic=true;
-            RightButton(keyTarget,true);
-            bool orthoFlight=studio.VirtualFlightActive;
-            RightButton(keyTarget,false);
-            rig.Orthographic=false;
-            RightButton(keyTarget,true);
-            bool perspectiveFlight=studio.VirtualFlightActive;
-            RightButton(keyTarget,false);
-            if(!orthoFlight||!perspectiveFlight||studio.VirtualFlightActive)
-            {Fail("Right-button flythrough did not enter/exit in both projections.");yield break;}
-            // Feed actual Input System keyboard states into a fresh flight instance.
-            bool verticalOk=false;
-            var keyboard=InputSystem.AddDevice<Keyboard>();
-            try {
-                var flight=new SceneFlythrough();flight.Start();
-                var tilted=Quaternion.Euler(68,30,25);
-                InputSystem.QueueStateEvent(keyboard,new KeyboardState(UnityEngine.InputSystem.Key.Q));InputSystem.Update();keyboard.MakeCurrent();
-                var down=flight.Tick(tilted,.05f);
-                InputSystem.QueueStateEvent(keyboard,new KeyboardState(UnityEngine.InputSystem.Key.E));InputSystem.Update();keyboard.MakeCurrent();
-                var up=flight.Tick(tilted,.05f);
-                InputSystem.QueueStateEvent(keyboard,new KeyboardState());InputSystem.Update();
-                flight.HandleKey(KeyCode.Q,true);var fallback=flight.Tick(tilted,.05f);
-                flight.HandleKey(KeyCode.Q,false);var released=flight.Tick(tilted,.05f);
-                flight.Stop();
-                verticalOk=Vector3.Distance(down,Vector3.down*.075f)<.001f&&Vector3.Distance(up,Vector3.up*.075f)<.001f&&
-                    Vector3.Distance(fallback,down)<.001f&&released.sqrMagnitude<.000001f&&flight.Tick(tilted,.05f).sqrMagnitude<.000001f;
-            }finally{InputSystem.RemoveDevice(keyboard);}
-            if(!verticalOk){Fail("Q/E keyboard state, world vertical, fallback or release failed.");yield break;}
-            Debug.Log("VURST_SCENE_QE_PASS: right-button dispatch in both projections, Q/E input state, world up/down, release");
+            foreach(bool ortho in new[]{false,true})
+            {
+                rig.Orthographic=ortho;
+                foreach(int button in new[]{1,0})
+                {
+                    rig.Pan(new Vector2(32,18));
+                    var previousRotation=rig.Rotation;var previousPosition=rig.Position;
+                    var previousLocal=Quaternion.Inverse(previousRotation)*(anchor-previousPosition);
+                    OrbitDrag(keyTarget,button,button==0);
+                    if(Quaternion.Angle(previousRotation,rig.Rotation)<5||
+                        Vector3.Distance(previousLocal,Quaternion.Inverse(rig.Rotation)*(anchor-rig.Position))>.001f||
+                        !studio.UndoEdit()||Vector3.Distance(previousPosition,rig.Position)>.001f)
+                    {Fail("Scene orbit input, stable target or undo failed.");yield break;}
+                }
+            }
+            rig.ResetPose();
+            Debug.Log("VURST_SCENE_ORBIT_PASS: perspective and orthographic right/Alt-left orbit, panned subject framing, undo");
             var sceneAxes=keyTarget.Q<SceneOrientationGizmo>("scene-orientation-gizmo");
             if(sceneAxes==null){Fail("Scene orientation widget missing.");yield break;}
             bool OverlayFits(VisualElement view,SceneOrientationGizmo axes)
@@ -332,9 +320,18 @@ namespace Vurst
             if(!CompactTool(physical.Q<Button>("calibration-hand"),"Q")||!CompactTool(physical.Q<Button>("calibration-frame"),"F")||
                 !CompactTool(physical.Q<Button>("calibration-move"),"W")||!CompactTool(physical.Q<Button>("calibration-rotate"),"E"))
             {Fail("Calibration icon or shortcut badge missing.");yield break;}
-            calibrationAxes.SelectAxis(1);calibrationAxes.ToggleProjection();
-            RightButton(physical,true);bool calibrationFlight=comparison.Flying;RightButton(physical,false);
-            if(!calibrationFlight||comparison.Flying){Fail("Calibration orthographic flight did not enter/exit.");yield break;}
+            foreach(bool ortho in new[]{false,true})
+            {
+                if(ortho)calibrationAxes.ToggleProjection();
+                var calibrationAnchor=comparison.OrbitAnchor;
+                var beforeRotation=comparison.ViewRotation;
+                var beforeLocal=Quaternion.Inverse(beforeRotation)*(calibrationAnchor-comparison.ViewPosition);
+                OrbitDrag(physical,1);
+                if(Quaternion.Angle(beforeRotation,comparison.ViewRotation)<5||
+                    Vector3.Distance(beforeLocal,Quaternion.Inverse(comparison.ViewRotation)*(calibrationAnchor-comparison.ViewPosition))>.001f)
+                {Fail("Calibration right drag did not orbit around placement.");yield break;}
+            }
+            calibrationAxes.SelectAxis(1);
             for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
             if(Quaternion.Angle(comparison.ViewRotation,Quaternion.Euler(90,0,0))>.01f||
                 Vector3.Distance(originalCalibratedPosition,comparison.ComparisonCamera.transform.position)>.001f||
@@ -381,7 +378,7 @@ namespace Vurst
                 yield return null;
             }
             studio.SelectTab(2);
-            Debug.Log("VURST_SCENE_NAVIGATION_PASS: fixed-position look, normalized flight, acceleration, Q/F, axis snap, projection, independent calibration");
+            Debug.Log("VURST_SCENE_NAVIGATION_PASS: target-centered orbit, Q/F, axis snap, projection, independent calibration");
 
             var knownCamera=new Vector3(.1f,1.6f,.7f);
             var knownRotation=Quaternion.Euler(-9,180,0);
@@ -518,6 +515,26 @@ namespace Vurst
                     studio.SnapshotSettings().avatarPath!=arg[vrmIndex+1]||
                     root.Q<Label>("vrm-file-name").text!=System.IO.Path.GetFileName(arg[vrmIndex+1]))
                 { Fail("VRM picker import or remembered filename failed."); yield break; }
+                // The focus command and subsequent orbit use the loaded model, not a fixed person height.
+                studio.SelectTab(0);keyTarget=root.Q(className:"viewport");keyTarget.Focus();yield return null;
+                Key(KeyCode.F);
+                var modelAnchor=rig.Focus;
+                var renderers=session.Avatar.GetComponentsInChildren<Renderer>();
+                bool hasBounds=false;Bounds modelBounds=default;
+                foreach(var renderer in renderers) if(renderer.enabled){
+                    if(!hasBounds){modelBounds=renderer.bounds;hasBounds=true;}else modelBounds.Encapsulate(renderer.bounds);
+                }
+                if(!hasBounds||Vector3.Distance(modelAnchor,modelBounds.center)>.08f)
+                {Fail("Loaded avatar focus did not follow model bounds.");yield break;}
+                rig.Pan(new Vector2(45,25));
+                var modelLocal=Quaternion.Inverse(rig.Rotation)*(modelAnchor-rig.Position);
+                var oldRotation=rig.Rotation;
+                OrbitDrag(keyTarget,1);
+                if(Quaternion.Angle(oldRotation,rig.Rotation)<5||
+                    Vector3.Distance(modelLocal,Quaternion.Inverse(rig.Rotation)*(modelAnchor-rig.Position))>.001f||
+                    !studio.UndoEdit()||!studio.UndoEdit())
+                {Fail("Loaded avatar orbit did not preserve framing and undo.");yield break;}
+                Debug.Log("VURST_VRM_ORBIT_PASS: loaded avatar bounds, panned framing, right drag and undo");
                 var retained = session.Avatar;
                 var invalid = studio.LoadAvatarAsync("missing.vrm");
                 while (!invalid.IsCompleted) yield return null;

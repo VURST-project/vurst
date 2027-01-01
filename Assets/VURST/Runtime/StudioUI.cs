@@ -38,9 +38,8 @@ namespace Vurst
         bool _applyingEdit;
         System.Action<int> _setVirtualGizmoMode;
         System.Action _cancelVirtualNavigation;
-        readonly SceneFlythrough _virtualFlight=new();
-        bool Flying=>_virtualFlight.Active||(_physicalViewport?.Flying??false);
-        internal bool VirtualFlightActive=>_virtualFlight.Active;
+        UnityEngine.Object _orbitBoundsAvatar;
+        Bounds _orbitBounds=new Bounds(new Vector3(0,.92f,0),new Vector3(1,1.8f,.6f));
         struct EditState
         {
             public Vector3 Focus,VirtualAngles,PhysicalPosition,PhysicalAngles;
@@ -94,8 +93,6 @@ namespace Vurst
         }
         void HandleEditorKeys(KeyDownEvent e){
             if(_shutdownRequested||TextEditing(e.target as VisualElement))return;
-            // During right-button flight, W/E/Q are movement keys, not tool shortcuts.
-            if(Flying){_virtualFlight.HandleKey(e.keyCode,true);_physicalViewport?.HandleFlightKey(e.keyCode,true);e.StopPropagation();return;}
             if(e.ctrlKey&&!e.altKey&&(e.keyCode==KeyCode.Z||e.keyCode==KeyCode.Y)){
                 if(UndoEdit(e.keyCode==KeyCode.Y||e.shiftKey)){e.StopPropagation();}
                 return;
@@ -110,11 +107,6 @@ namespace Vurst
                     _setVirtualGizmoMode?.Invoke(e.keyCode==KeyCode.E?0:1);e.StopPropagation();
                 }
             }
-        }
-        void HandleEditorKeyUp(KeyUpEvent e)
-        {
-            if(!Flying)return;
-            _virtualFlight.HandleKey(e.keyCode,false);_physicalViewport?.HandleFlightKey(e.keyCode,false);e.StopPropagation();
         }
         FloatField[] _virtualPosition,_virtualRotation;
         DropdownField _projection;
@@ -351,18 +343,26 @@ namespace Vurst
             _contextTips.Attach(box,_fov,"仮想カメラの垂直画角。小さいほど望遠になります。");
             SyncCameraFields();
         }
-        void FrameAvatar()
+        Bounds AvatarOrbitBounds()
         {
-            Edit(()=>{
-                var model=_avatar?_avatar.Avatar:null;
-                var bounds=new Bounds(new Vector3(0,.92f,0),new Vector3(1,1.8f,.6f));
+            var model=_avatar?_avatar.Avatar:null;
+            if(_orbitBoundsAvatar!=(UnityEngine.Object)model)
+            {
+                _orbitBoundsAvatar=model;
+                _orbitBounds=new Bounds(new Vector3(0,.92f,0),new Vector3(1,1.8f,.6f));
                 if(model){
                     bool found=false;
                     foreach(var renderer in model.GetComponentsInChildren<Renderer>())
-                        if(renderer.enabled){if(!found){bounds=renderer.bounds;found=true;}else bounds.Encapsulate(renderer.bounds);}
+                        if(renderer.enabled){if(!found){_orbitBounds=renderer.bounds;found=true;}else _orbitBounds.Encapsulate(renderer.bounds);}
                 }
+            }
+            return _orbitBounds;
+        }
+        void FrameAvatar()
+        {
+            Edit(()=>{
                 float aspect=_output?(float)_output.width/_output.height:1.7778f;
-                _camera.Frame(bounds,aspect);SyncCameraFields();
+                _camera.Frame(AvatarOrbitBounds(),aspect);SyncCameraFields();
             });
         }
         void BindGizmo(VisualElement viewport)
@@ -380,12 +380,12 @@ namespace Vurst
             reset.name="scene-reset";tools.Add(reset);
             _setVirtualGizmoMode=Mode;Mode(1);viewport.Add(tools);viewport.focusable=true;
             _orientation=new SceneOrientationGizmo(()=>_camera.Rotation,
-                angles=>Edit(()=>{_camera.Pitch=angles.x;_camera.Yaw=angles.y;_camera.Roll=0;SyncCameraFields();}),
+                angles=>Edit(()=>{_camera.SetOrbitAngles(angles.x,angles.y,0,AvatarOrbitBounds().center);SyncCameraFields();}),
                 ()=>_camera.Orthographic,()=>Edit(()=>{_camera.Orthographic=!_camera.Orthographic;SyncCameraFields();}));
             viewport.Add(_orientation);
-            int pointer=-1,mode=0;Vector2 last=default;
+            int pointer=-1,mode=0;Vector2 last=default;Vector3 orbitAnchor=default;
             void EndNavigation(){
-                int id=pointer;pointer=-1;_virtualFlight.Stop();
+                int id=pointer;pointer=-1;
                 if(id>=0&&viewport.HasPointerCapture(id))viewport.ReleasePointer(id);
                 if(id>=0)EndEdit();
             }
@@ -396,21 +396,20 @@ namespace Vurst
                 if(e.target!=viewport&&e.target is not Image)return;
                 if(e.button!=0&&e.button!=1&&e.button!=2)return;
                 if(pointer>=0)return;
-                mode=e.button==2?1:e.altKey&&e.button==1?2:e.altKey?0:e.button==1?(_camera.Orthographic?0:3):_gizmoMode;
-                pointer=e.pointerId;last=e.position;viewport.Focus();BeginEdit();if(e.button==1&&!e.altKey)_virtualFlight.Start();viewport.CapturePointer(pointer);e.StopPropagation();
+                mode=e.button==2?1:e.altKey&&e.button==1?2:e.altKey?0:e.button==1?0:_gizmoMode;
+                pointer=e.pointerId;last=e.position;orbitAnchor=AvatarOrbitBounds().center;viewport.Focus();BeginEdit();viewport.CapturePointer(pointer);e.StopPropagation();
             });
             viewport.RegisterCallback<PointerMoveEvent>(e=>{
                 if(e.pointerId!=pointer||!viewport.HasPointerCapture(pointer))return;
                 Vector2 d=(Vector2)e.position-last;last=e.position;
-                if(mode==0)_camera.Orbit(d);else if(mode==1)_camera.Pan(d,Mathf.Min(viewport.contentRect.height,viewport.contentRect.width*_output.height/_output.width));else if(mode==3)_camera.Look(d);else _camera.Zoom(-(d.x+d.y)*.015f);
+                if(mode==0)_camera.OrbitAround(d,orbitAnchor);else if(mode==1)_camera.Pan(d,Mathf.Min(viewport.contentRect.height,viewport.contentRect.width*_output.height/_output.width));else _camera.Zoom(-(d.x+d.y)*.015f);
                 SyncCameraFields();e.StopPropagation();
             });
             viewport.RegisterCallback<PointerUpEvent>(e=>{if(pointer==e.pointerId){EndNavigation();e.StopPropagation();}});
             viewport.RegisterCallback<PointerCaptureOutEvent>(_=>EndNavigation());
             viewport.RegisterCallback<PointerCancelEvent>(_=>EndNavigation());
             viewport.RegisterCallback<WheelEvent>(e=>{
-                if(_virtualFlight.Active)_virtualFlight.AdjustSpeed(e.delta.y);
-                else Edit(()=>{_camera.Zoom(e.delta.y*.07f);SyncCameraFields();});
+                Edit(()=>{_camera.Zoom(e.delta.y*.07f);SyncCameraFields();});
                 e.StopPropagation();
             });
         }
@@ -666,7 +665,7 @@ namespace Vurst
             Application.targetFrameRate=60;
             _metricStart=Time.realtimeSinceStartupAsDouble;
             var root = GetComponent<UIDocument>().rootVisualElement;
-            root.Clear();_keyRoot=root;root.focusable=true;root.RegisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);root.RegisterCallback<KeyUpEvent>(HandleEditorKeyUp,TrickleDown.TrickleDown);
+            root.Clear();_keyRoot=root;root.focusable=true;root.RegisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);
             if (_style) root.styleSheets.Add(_style);
             root.AddToClassList("studio");
             _contextTips=new ContextTips(root);
@@ -1041,6 +1040,7 @@ namespace Vurst
             _load.SetEnabled(false);_avatarHistoryList.SetEnabled(false);SetStatus("読込中");
             try{
                 await _avatar.LoadAsync(chosen);
+                AvatarOrbitBounds(); // Cache the neutral model bounds before tracking can move it.
                 _loadedAvatarPath=chosen;_avatarHistory=AvatarHistory.Normalize(chosen,_avatarHistory);SetStatus("読込完了");
                 return true;
             }catch(System.Exception error){
@@ -1206,7 +1206,7 @@ namespace Vurst
         {
             _cancelVirtualNavigation?.Invoke();_physicalViewport?.CancelNavigation();
             Application.wantsToQuit-=OnWantsToQuit;
-            _keyRoot?.UnregisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);_keyRoot?.UnregisterCallback<KeyUpEvent>(HandleEditorKeyUp,TrickleDown.TrickleDown);_keyRoot=null;
+            _keyRoot?.UnregisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);_keyRoot=null;
             FlushSettings();_settingsReady=false;StopCaptureChannels();
             if(_cameraDebugImage!=null)_cameraDebugImage.image=null;
             _cameraDebug?.Dispose();_cameraDebug=null;
@@ -1228,10 +1228,6 @@ namespace Vurst
         void Update()
         {
             if(_shutdownRequested){_cancelVirtualNavigation?.Invoke();_physicalViewport?.CancelNavigation();PollShutdown();return;}
-            if(_virtualFlight.Active&&!SceneFlythrough.RightHeld)_cancelVirtualNavigation?.Invoke();
-            var movement=_virtualFlight.Tick(_camera.Rotation,Time.unscaledDeltaTime);
-            if(movement.sqrMagnitude>0){_camera.Translate(movement);SyncCameraFields();}
-            _physicalViewport?.TickNavigation(Time.unscaledDeltaTime);
             double now=Time.realtimeSinceStartupAsDouble;
             _pacing.Tick(Time.unscaledDeltaTime,now,Application.targetFrameRate);
             if(_settingsEnabled&&_settingsReady&&now>=_nextSettingsSave){

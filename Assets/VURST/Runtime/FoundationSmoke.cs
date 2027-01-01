@@ -45,6 +45,22 @@ namespace Vurst
                 yield return null;
             }
             studio.SelectTab(3);yield return null;
+            var fovAuto=root.Q<Toggle>("fov-auto-toggle");
+            var fovH=root.Q<FloatField>("physical-horizontal-fov");
+            if(fovAuto==null||!fovAuto.value||fovH==null||!fovH.enabledSelf)
+            {Fail("Native FOV fallback is not available with capture off.");yield break;}
+            fovH.value=85;
+            fovAuto.value=false;fovAuto.value=true;
+            if(Math.Abs(fovH.value-85)>.01f||!fovH.enabledSelf)
+            {Fail("Manual FOV was lost when intrinsics are absent.");yield break;}
+            var nativeIntrinsics=new Vurst.Camera.CameraIntrinsics(640,480,400,420,319.5f,239.5f,Vurst.Camera.CameraIntrinsicsSource.Sample);
+            studio.ApplyCameraIntrinsics(nativeIntrinsics);
+            if(Math.Abs(fovH.value-nativeIntrinsics.HorizontalFov)>.01f||fovH.enabledSelf)
+            {Fail("Camera intrinsics did not populate/lock physical FOV.");yield break;}
+            studio.ApplyCameraIntrinsics(null);
+            if(Math.Abs(fovH.value-85)>.01f||!fovH.enabledSelf)
+            {Fail("Manual FOV fallback was not restored after loss of metadata.");yield break;}
+            Debug.Log("VURST_CAMERA_INTRINSICS_UI_PASS: optional measured FOV and manual fallback");
             var physical=root.Q<VisualElement>("physical-camera-viewport");
             if(physical==null||physical.style.display.value!=DisplayStyle.Flex||!studio.CalibrationPreviewTexture||
                 studio.CalibrationPreviewTexture==rig.Camera.targetTexture||sender.sourceTexture!=rig.Camera.targetTexture)

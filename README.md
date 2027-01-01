@@ -20,7 +20,7 @@ See [target plugin architecture](docs/architecture.md) for the proposed SDK, ser
 ## License
 VURST-owned source and documentation are MIT licensed. See [LICENSE.md](LICENSE.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Camera input is provided by the official service-camera package. Refresh, select and explicitly enable a local webcam; frames remain in memory for the optional sensing adapter. No raw camera image is sent to OBS. Hardware verification is opt-in.
+Camera input is provided by the official service-camera package. On Windows, a Media Foundation source reader is preferred, with Unity WebCamTexture as a fallback after native shutdown. Select and explicitly enable a local webcam; frames remain in memory for the optional sensing adapter. If the active format provides camera intrinsics, horizontal and vertical FOV are calculated automatically. Otherwise enter the camera specifications manually; no values are inferred from resolution alone. No raw camera image is sent to OBS. Hardware verification is opt-in.
 
 ## Optional local sensing
 Close Unity and run `./scripts/enable-sensing.ps1` in PowerShell. This validates pinned upstream assets and adds the native UPM tarball and Sensing service to the local manifest. It does not activate devices. Reopen Unity, refresh/select/enable the webcam, then explicitly enable face/hand tracking. Models live locally under StreamingAssets/Models and are not committed. The default checked-in manifest remains buildable without MediaPipe. Local manifest/lock changes are intentionally not committed. Run the script with -Disable to remove the optional provider.

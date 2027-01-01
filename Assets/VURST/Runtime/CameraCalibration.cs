@@ -18,6 +18,10 @@ namespace Vurst
         public float HorizontalFov { get; private set; }=70;
         public float VerticalFov { get; private set; }=43;
         public bool Calibrated { get; private set; }
+        public float GazeGain { get; set; }=1;
+        public float GazeDeadZone { get; set; }
+        public bool InvertGazeX { get; set; }
+        public bool InvertGazeY { get; set; }
         SensingRotation _neutral;
         Vector2 _neutralGaze;
         bool _hasNeutralGaze;
@@ -58,8 +62,8 @@ namespace Vurst
         static bool TryMeanGaze(SensingFrame frame,out Vector2 cue)
         {
             cue=Vector2.zero;int count=0;
-            if(frame.LeftEyeGaze.HasValue){var g=frame.LeftEyeGaze.Value;cue+=new Vector2(g.X,g.Y);count++;}
-            if(frame.RightEyeGaze.HasValue){var g=frame.RightEyeGaze.Value;cue+=new Vector2(g.X,g.Y);count++;}
+            if(frame.LeftEyeGaze.HasValue&&(!frame.Expressions.TryGetValue("eyeBlinkLeft",out var l)||l<.7f)){var g=frame.LeftEyeGaze.Value;cue+=new Vector2(g.X,g.Y);count++;}
+            if(frame.RightEyeGaze.HasValue&&(!frame.Expressions.TryGetValue("eyeBlinkRight",out var r)||r<.7f)){var g=frame.RightEyeGaze.Value;cue+=new Vector2(g.X,g.Y);count++;}
             if(count==0)return false;cue/=count;return true;
         }
         public bool TryGaze(SensingFrame frame,out Vector2 degrees)
@@ -67,8 +71,10 @@ namespace Vurst
             degrees=Vector2.zero;
             if(frame==null||!frame.HasFace||!TryMeanGaze(frame,out var gaze))return false;
             if(_hasNeutralGaze)gaze-=_neutralGaze;
-            degrees=new Vector2(Mathf.Clamp((Mirror?gaze.x:-gaze.x)*25,-25,25),
-                Mathf.Clamp(gaze.y*20,-20,20));
+            float dead=Mathf.Clamp(Finite(GazeDeadZone),0,.5f),gain=Mathf.Clamp(Finite(GazeGain),0,2);
+            float Cue(float v)=>Mathf.Sign(v)*Mathf.Max(0,Mathf.Abs(v)-dead)/(1-dead);
+            degrees=new Vector2(Mathf.Clamp((Mirror?1:-1)*(InvertGazeX?-1:1)*Cue(gaze.x)*25*gain,-25,25),
+                Mathf.Clamp((InvertGazeY?-1:1)*Cue(gaze.y)*20*gain,-20,20));
             return true;
         }
     }

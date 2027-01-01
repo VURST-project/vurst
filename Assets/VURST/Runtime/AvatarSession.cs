@@ -56,12 +56,41 @@ namespace Vurst
             if (Avatar) Avatar.Runtime.Expression.SetWeight(ExpressionKey.Aa, Mathf.Clamp01(value));
         }
 
+        static readonly ExpressionKey SmileLeftKey=ExpressionKey.CreateCustom("mouthSmileLeft");
+        static readonly ExpressionKey SmileRightKey=ExpressionKey.CreateCustom("mouthSmileRight");
+        internal static bool ApplySmile(System.Collections.Generic.IDictionary<ExpressionKey,float> weights,
+            FacePose pose,Action<ExpressionKey,float> set)
+        {
+            bool left=weights.ContainsKey(SmileLeftKey),right=weights.ContainsKey(SmileRightKey);
+            if(left||right){
+                if(left)set(SmileLeftKey,pose.SmileLeft);
+                if(right)set(SmileRightKey,pose.SmileRight);
+                return true;
+            }
+            if(weights.ContainsKey(ExpressionKey.Happy)){
+                // Standard VRM Happy is a whole-face expression, not a dedicated mouth-corner morph.
+                set(ExpressionKey.Happy,Mathf.Clamp01((pose.SmileLeft+pose.SmileRight)*.5f)*.65f);
+                return true;
+            }
+            return false;
+        }
+        internal string SmileBinding
+        {
+            get {
+                if(!Avatar)return "VRM未読込";
+                var weights=Avatar.Runtime.Expression.GetWeights();
+                if(weights.ContainsKey(SmileLeftKey)||weights.ContainsKey(SmileRightKey))return "口角";
+                return weights.ContainsKey(ExpressionKey.Happy)?"Happy":"非対応";
+            }
+        }
+
         public void ApplyFace(FacePose pose, bool microphoneOwnsMouth)
         {
             if (!Avatar) return;
             var expression = Avatar.Runtime.Expression;
             if (!microphoneOwnsMouth) SetMouth(pose.Jaw);
             var weights=expression.GetWeights();
+            ApplySmile(weights,pose,(key,value)=>expression.SetWeight(key,value));
             if(weights.ContainsKey(ExpressionKey.BlinkLeft)&&weights.ContainsKey(ExpressionKey.BlinkRight))
             {
                 expression.SetWeight(ExpressionKey.BlinkLeft,pose.BlinkLeft);

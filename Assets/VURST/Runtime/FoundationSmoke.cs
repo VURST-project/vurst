@@ -568,10 +568,40 @@ namespace Vurst
             var points=new SensingPoint[478];
             points[33]=new SensingPoint(.3f,.4f,0);points[263]=new SensingPoint(.7f,.5f,0);
             var synthetic=new SensingFrame(1,0,points,new System.Collections.Generic.Dictionary<string,float>{
-                ["jawOpen"]=.6f,["eyeBlinkLeft"]=.4f,["eyeBlinkRight"]=.2f},null);
+                ["jawOpen"]=.6f,["eyeBlinkLeft"]=.4f,["eyeBlinkRight"]=.2f,["mouthSmileLeft"]=.8f,["mouthSmileRight"]=.4f},null);
             var pose=FacePose.From(new SensingSample(synthetic,4f/3f));
             if(Mathf.Abs(pose.Jaw-.6f)>.001f||Mathf.Abs(pose.BlinkLeft-.4f)>.001f||pose.Roll>=0||FacePose.From(null).Jaw!=0)
             {Fail("Face pose mapping failed.");yield break;}
+            var smileLeftKey=ExpressionKey.CreateCustom("mouthSmileLeft");var smileRightKey=ExpressionKey.CreateCustom("mouthSmileRight");
+            var smileWeights=new System.Collections.Generic.Dictionary<ExpressionKey,float>{{smileLeftKey,0},{smileRightKey,0},{ExpressionKey.Happy,0}};
+            if(!AvatarSession.ApplySmile(smileWeights,pose,(k,v)=>smileWeights[k]=v)||Mathf.Abs(smileWeights[smileLeftKey]-.8f)>.001f||
+                Mathf.Abs(smileWeights[smileRightKey]-.4f)>.001f||smileWeights[ExpressionKey.Happy]!=0)
+            {Fail("Independent mouth-corner expression mapping failed.");yield break;}
+            AvatarSession.ApplySmile(smileWeights,pose.WithChannels(true,true,true,false),(k,v)=>smileWeights[k]=v);
+            if(smileWeights[smileLeftKey]!=0||smileWeights[smileRightKey]!=0)
+            {Fail("Disabled smile channel retained expression.");yield break;}
+            smileWeights.Remove(smileLeftKey);smileWeights.Remove(smileRightKey);
+            if(!AvatarSession.ApplySmile(smileWeights,pose,(k,v)=>smileWeights[k]=v)||Mathf.Abs(smileWeights[ExpressionKey.Happy]-.39f)>.001f)
+            {Fail("VRM Happy fallback was not attenuated.");yield break;}
+            AvatarSession.ApplySmile(smileWeights,default,(k,v)=>smileWeights[k]=v);
+            if(smileWeights[ExpressionKey.Happy]!=0)
+            {Fail("Lost tracking retained smile.");yield break;}
+            var adjustment=new CameraImageAdjustments();
+            var inputFrame=new CameraFrame(2,1,90,true,555,1,new byte[]{32,96,192,255,32,96,192,128});
+            if(!ReferenceEquals(adjustment.Apply(inputFrame),inputFrame))
+            {Fail("Neutral image adjustment must be zero-copy.");yield break;}
+            adjustment.Set(new Vector4(.2f,1.1f,1.2f,0));
+            var adjusted=adjustment.Apply(inputFrame);
+            if(adjusted==inputFrame||!ReferenceEquals(adjustment.Apply(inputFrame),adjusted)||
+                adjusted.Sequence!=inputFrame.Sequence||adjusted.TimestampSeconds!=inputFrame.TimestampSeconds||
+                adjusted.RotationDegrees!=90||!adjusted.VerticallyMirrored||
+                adjusted.Rgba[0]!=adjusted.Rgba[1]||adjusted.Rgba[1]!=adjusted.Rgba[2]||
+                adjusted.Rgba[3]!=255||adjusted.Rgba[7]!=128||inputFrame.Rgba[0]!=32)
+            {Fail("Color preprocessing, metadata, cache or immutability failed.");yield break;}
+            adjustment.Set(CameraImageAdjustments.Neutral);
+            if(!ReferenceEquals(adjustment.Apply(inputFrame),inputFrame))
+            {Fail("Image adjustment reset failed.");yield break;}
+            Debug.Log("VURST_INPUT_ADJUSTMENT_PASS: neutral zero-copy, color LUT, saturation, metadata, cache and reset");
             var measuredRotation=Quaternion.Euler(12,25,8);
             var measuredFrame=new SensingFrame(2,0,points,null,null,
                 new SensingRotation(measuredRotation.x,measuredRotation.y,measuredRotation.z,measuredRotation.w),
@@ -581,6 +611,14 @@ namespace Vurst
             var measuredPose=FacePose.From(measuredSample,calibration);
             if(!measuredPose.HasGaze||Quaternion.Angle(measuredPose.Rotation,Quaternion.identity)<20||Mathf.Abs(measuredPose.GazeDegrees.x+10)>.01f)
             {Fail("Measured head/gaze mapping failed.");yield break;}
+            calibration.GazeGain=.5f;calibration.InvertGazeX=true;calibration.InvertGazeY=true;
+            if(!calibration.TryGaze(measuredFrame,out var adjustedGaze)||Mathf.Abs(adjustedGaze.x-5)>.01f||Mathf.Abs(adjustedGaze.y+3)>.01f)
+            {Fail("Gaze scale and axis inversion failed.");yield break;}
+            calibration.GazeDeadZone=.45f;
+            if(!calibration.TryGaze(measuredFrame,out var deadGaze)||deadGaze.sqrMagnitude>.0001f)
+            {Fail("Gaze dead zone failed.");yield break;}
+            calibration.GazeGain=1;calibration.GazeDeadZone=0;calibration.InvertGazeX=false;calibration.InvertGazeY=false;
+            Debug.Log("VURST_SMILE_GAZE_PASS: smile channels, attenuated Happy, reset, gaze gain, inversion and dead zone");
             calibration.SetPlacement(12,60,-11,20,5,70,43,false);
             if(!calibration.CaptureNeutral(measuredFrame)||Quaternion.Angle(calibration.CorrectHead(measuredFrame.HeadRotation.Value),Quaternion.identity)>.1f||
                 !calibration.TryGaze(measuredFrame,out var neutralGaze)||neutralGaze.sqrMagnitude>.01f)

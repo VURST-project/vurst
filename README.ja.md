@@ -10,3 +10,6 @@ Windows実行ファイルはBuild/VURST.exe（生成物、コミット対象外�
 
 ## アーキテクチャ
 [Plugin SDK・サービス・ドライバーの目標構成](docs/architecture.ja.md)を参照。
+
+## ライセンス
+VURSTの独自ソースとドキュメントはMIT。 [LICENSE.md](LICENSE.md) と [外部ソフトウェアの通知](THIRD_PARTY_NOTICES.md) を参照。

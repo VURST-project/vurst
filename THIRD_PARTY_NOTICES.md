@@ -1,0 +1,8 @@
+# Third-party software
+The MIT license applies to original VURST source and documentation. The Unity editor, Unity-provided template assets/settings and packages remain subject to their applicable Unity terms. Separately obtained packages and assets retain their original licenses; they are not relicensed by VURST.
+
+- Unity and Universal Render Pipeline: https://unity.com/legal
+- UniVRM: https://github.com/vrm-c/UniVRM/blob/master/LICENSE.txt
+- KlakSpout: https://github.com/keijiro/KlakSpout/blob/main/LICENSE
+
+Consult the exact pinned packages in Packages/manifest.json and packages-lock.json. Personal VRM avatars and model files are not distributed.

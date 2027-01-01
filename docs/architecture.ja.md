@@ -36,7 +36,7 @@
 
 ## リポジトリ分割案
 
-1. 最初は検証済みのUnityプロジェクトを非公開VURSTリポジトリへ登録する。
+1. 最初は検証済みのUnityプロジェクトを公開VURSTリポジトリへ登録する。
 2. 実際の複数プロバイダーを接続して最小契約を決め、Plugin SDKをUPMパッケージ化する。独立配布する場合はSDKリポジトリに抽出。
 3. Camera、Video/Spout、Audio、Sensingを段階的にSDK契約へ接続。独立リリース可能になった公式プロバイダーから別UPMリポジトリ化する。
 4. NDI、Post Effect、Third-party PluginはホストとSDKのライフサイクルが確認できてから進める。

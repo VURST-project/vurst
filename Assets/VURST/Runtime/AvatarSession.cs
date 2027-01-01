@@ -103,11 +103,11 @@ namespace Vurst
             if(!_trackedHead)Avatar.TryGetBoneTransform(HumanBodyBones.Head,out _trackedHead);
             if(_trackedHead){_neutralHead=_trackedHead.localRotation;_headRootNeutral=Quaternion.Inverse(Avatar.transform.rotation)*_trackedHead.rotation;}
         }
-        public void ApplyBody(SensingSample sample,CameraCalibration calibration,float deltaTime,float smoothing)
+        public void ApplyBody(SensingSample sample,CameraCalibration calibration,float deltaTime,float smoothing,BodyTrackingMode mode=BodyTrackingMode.Full)
         {
             if(!Avatar)return;BindHead();
-            if(_bodyRig==null){if(sample?.Frame.Body==null)return;_bodyRig=new BodyRig(Avatar);}
-            _bodyRig.Apply(sample,calibration,deltaTime,smoothing);
+            if(_bodyRig==null){if(mode==BodyTrackingMode.Off)return;_bodyRig=new BodyRig(Avatar);}
+            _bodyRig.Apply(sample,calibration,deltaTime,smoothing,mode);
         }
         public void ApplyFace(FacePose pose, bool microphoneOwnsMouth,bool compensateBody=false)
         {

@@ -77,6 +77,9 @@ namespace Vurst
             if(!ValidateSettings(studio,sender,mic))
             {Fail("Studio preferences round-trip, fallback or privacy defaults failed.");yield break;}
             Debug.Log("VURST_SETTINGS_PASS: atomic local save, corrupted file fallback, restored values and capture OFF");
+            try{FaceCorrespondenceValidation.Run();}
+            catch(Exception e){Fail("Face correspondence validation: "+e.Message);yield break;}
+
             var font=Resources.Load<Font>("VurstUI/LINESeedJP-Regular");
             if(!font||!font.HasCharacter('校')||!Resources.Load<Texture2D>("VurstUI/ic_system_move_01") ||
                 root.Q<VisualElement>("context-help-popup")?.style.display.value!=DisplayStyle.None || root.Query<Button>("context-help").ToList().Count<8)
@@ -907,6 +910,12 @@ namespace Vurst
                 {Fail("Loaded avatar did not render in the physical camera comparison.");yield break;}
                 studio.SelectTab(0);
                 Debug.Log("VURST_CALIBRATION_AVATAR_PASS: loaded VRM rendered in independent physical camera view");
+                try{
+                    if(!FaceCorrespondenceValidation.CheckAvatar(session,comparison.ComparisonCamera))
+                        Debug.Log("VURST_FACE_ANCHORS_UNAVAILABLE: fixture eye bones or projected points unavailable");
+                }
+                catch(Exception e){Fail("Face avatar correspondence: "+e.Message);yield break;}
+
             }
             int fixtureIndex=Array.IndexOf(arg,"-vurst-sensing-fixtures");
             if(fixtureIndex>=0&&fixtureIndex+1<arg.Length)

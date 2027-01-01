@@ -31,3 +31,7 @@ A separate worker receives the latest frame at the selected tracking rate; no fr
 For local OBS verification, launch the player with `-batchmode -force-d3d11 -vurst-spout-validation` to send synthetic geometry only as VURST-Validation for 90 seconds. This mode does not load an avatar or activate capture devices.
 
 In OBS, install a compatible [Spout2 Capture plugin](https://github.com/Off-World-Live/obs-spout2-plugin/releases), choose the VURST sender, and set the composite mode to Premultiplied Alpha. Use the same GPU for both applications.
+
+### Face correspondence (initial calibration)
+
+In Calibration, turn on Face correspondence points to compare four numbered anatomical landmarks (left eye, right eye, left mouth corner, right mouth corner) on the matched inference image and avatar camera with corresponding crop projection. Auto estimation uses eye bones and candidate vertices moved by the configured smile morph; unsupported mouth geometry uses approximate anchors. Drag the avatar-side markers to correct head-local anchors; these avatar-only reference points are saved per local VRM, without editing its mesh or saving camera data. Capture a neutral expression and a reference smile at the same head orientation to map each measured corner rise to a bounded smile weight. Uncalibrated sides and large head-angle changes use the existing provider smile score. Reset response calibration clears the session-only measurements. This is not dense semantic mesh correspondence or arbitrary facial deformation.

@@ -95,6 +95,62 @@ namespace Vurst
             rightIndex=mesh.blendShapeCount;mesh.AddBlendShapeFrame("__VURST_Smile_Right",100,rd,rn,rt);
             return true;
         }
+        // Inspect the configured mouth morph once, not every frame. Apply bind-pose skin
+        // matrices to identify moving lip-region vertices on the actual loaded avatar.
+        internal bool TryEstimateCorner(Transform head,Vector3 eyeCenter,Vector3 lateral,Vector3 up,
+            float gap,bool left,out Vector3 point,out Vector3 offset)
+        {
+            point=offset=default;float best=float.NegativeInfinity;
+            if(!head||gap<.001f)return false;
+            foreach(var b in _bindings)
+            {
+                var renderer=b.Renderer;var mesh=renderer?renderer.sharedMesh:null;
+                int index=left?b.Left:b.Right;if(index<0)index=b.Combined;
+                if(!mesh||!mesh.isReadable||index<0||mesh.GetBlendShapeFrameCount(index)==0)continue;
+                try
+                {
+                    var vertices=mesh.vertices;int n=vertices.Length;
+                    var dv=new Vector3[n];var dn=new Vector3[n];var dt=new Vector3[n];
+                    int frame=mesh.GetBlendShapeFrameCount(index)-1;
+                    mesh.GetBlendShapeFrameVertices(index,frame,dv,dn,dt);
+                    float frameWeight=mesh.GetBlendShapeFrameWeight(index,frame);
+                    if(Mathf.Abs(frameWeight)<.001f)continue;
+                    float factor=100/frameWeight;
+                    var weights=mesh.boneWeights;var bones=renderer.bones;var binds=mesh.bindposes;
+                    var transforms=new Matrix4x4[Mathf.Min(bones.Length,binds.Length)];
+                    for(int i=0;i<transforms.Length;i++)transforms[i]=bones[i]?bones[i].localToWorldMatrix*binds[i]:renderer.localToWorldMatrix;
+                    Vector3 Skin(int i,Vector3 vertex,bool direction)
+                    {
+                        if(weights.Length!=n)return direction?renderer.transform.TransformVector(vertex):renderer.transform.TransformPoint(vertex);
+                        var w=weights[i];Vector3 sum=Vector3.zero;float total=0;
+                        void Add(int bone,float weight){
+                            if(weight<=0||bone<0||bone>=transforms.Length)return;
+                            sum+=(direction?transforms[bone].MultiplyVector(vertex):transforms[bone].MultiplyPoint3x4(vertex))*weight;total+=weight;
+                        }
+                        Add(w.boneIndex0,w.weight0);Add(w.boneIndex1,w.weight1);Add(w.boneIndex2,w.weight2);Add(w.boneIndex3,w.weight3);
+                        return total>.001f?sum/total:direction?renderer.transform.TransformVector(vertex):renderer.transform.TransformPoint(vertex);
+                    }
+                    for(int i=0;i<n;i++){
+                        if(dv[i].sqrMagnitude<1e-12f)continue;
+                        var pos=Skin(i,vertices[i],false);var delta=Skin(i,dv[i]*factor,true);
+                        var relative=pos-eyeCenter;
+                        float side=Vector3.Dot(relative,lateral)*(left?1:-1)/gap;
+                        float below=-Vector3.Dot(relative,up)/gap;
+                        float rise=Vector3.Dot(delta,up)/gap;
+                        // Reject cheek/eye/nose movement; this is an estimated mouth corner,
+                        // not a full semantic vertex correspondence.
+                        if(side<.12f||side>1.05f||below<.3f||below>1.35f||rise<.005f||
+                            (relative-lateral*Vector3.Dot(relative,lateral)-up*Vector3.Dot(relative,up)).magnitude>gap*.9f)continue;
+                        float score=side+.5f*rise-.18f*Mathf.Abs(.72f-below);
+                        if(score<=best)continue;
+                        best=score;point=head.InverseTransformPoint(pos);offset=head.InverseTransformVector(delta);
+                    }
+                }
+                catch(Exception){/* Unsupported/unreadable skin: preserve geometric fallback. */}
+            }
+            return !float.IsNegativeInfinity(best);
+        }
+
         public void Set(float left,float right){_left=Mathf.Clamp01(left);_right=Mathf.Clamp01(right);}
         public void Apply()
         {

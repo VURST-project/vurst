@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Vurst
 {
-    // Only editable preferences. No capture flags, images, audio, landmarks, credentials or neutral face samples.
+    // Only editable preferences. No capture flags, images, audio, detected human landmarks, credentials or neutral face samples.
     [Serializable]
     public sealed class StudioSettings
     {
@@ -12,6 +12,7 @@ namespace Vurst
         public string avatarPath="", cameraId="",smileShape="";
         public string[] avatarHistory=Array.Empty<string>();
         public string[] collapsedSections=Array.Empty<string>();
+        public AvatarFaceProfile[] avatarFaceProfiles=Array.Empty<AvatarFaceProfile>();
         public int captureWidth=640,captureFps=30,sensingEdge=640,sensingFps=30,outputWidth=1920,renderFps=60,activeTab=0;
         public bool transparent=true,orthographic=false,preview=false,autoFov=true,mirror=false,inspectorVisible=true;
         public int bodyMode=-1; // -1 migrates the previous boolean setting.
@@ -34,6 +35,7 @@ namespace Vurst
             var sectionKeys=new System.Collections.Generic.List<string>();
             foreach(var key in collapsedSections??Array.Empty<string>())if(!string.IsNullOrWhiteSpace(key)&&key.Length<128&&!sectionKeys.Contains(key)&&sectionKeys.Count<64)sectionKeys.Add(key);
             collapsedSections=sectionKeys.ToArray();
+            avatarFaceProfiles=AvatarFaceProfile.Sanitize(avatarFaceProfiles);
             captureWidth=OneOf(captureWidth,640,320,640,1280,1920);captureFps=OneOf(captureFps,30,15,30,60);
             sensingEdge=OneOf(sensingEdge,640,320,480,640,1280,0);sensingFps=OneOf(sensingFps,30,10,15,30,60);
             outputWidth=OneOf(outputWidth,1920,960,1280,1920,2560);renderFps=OneOf(renderFps,60,30,60,120);

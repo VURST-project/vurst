@@ -25,6 +25,7 @@ namespace Vurst
         readonly RenderTexture _comparisonTexture;
         readonly UniversalRenderPipeline.SingleCameraRequest _comparisonRequest;
         float _inputAspect;
+        Rect _comparisonCrop=new Rect(0,0,1,1);
         readonly UniversalRenderPipeline.SingleCameraRequest _request;
         readonly VisualElement _overlay;
         readonly SceneOrientationGizmo _orientation;
@@ -213,6 +214,8 @@ namespace Vurst
             _inputAspect=float.IsFinite(aspect)&&aspect>0?Mathf.Clamp(aspect,.1f,10f):0;
         }
 
+        internal void SetComparisonCrop(Rect crop)=>_comparisonCrop=crop;
+
         internal bool HandleShortcut(KeyCode key)
         {
             if(key==KeyCode.W)SetMode(0);
@@ -315,7 +318,11 @@ namespace Vurst
             // Both calibrated angular extents must be respected, even for non-square pixels
             // or manually entered FOVs that do not match the capture aspect exactly.
             float n=_comparisonCamera.nearClipPlane;
-            _comparisonCamera.projectionMatrix=Matrix4x4.Frustum(-horizontal*n,horizontal*n,-vertical*n,vertical*n,n,_comparisonCamera.farClipPlane);
+            float left=Mathf.Lerp(-horizontal*n,horizontal*n,_comparisonCrop.xMin);
+            float right=Mathf.Lerp(-horizontal*n,horizontal*n,_comparisonCrop.xMax);
+            float top=Mathf.Lerp(vertical*n,-vertical*n,_comparisonCrop.yMin);
+            float bottom=Mathf.Lerp(vertical*n,-vertical*n,_comparisonCrop.yMax);
+            _comparisonCamera.projectionMatrix=Matrix4x4.Frustum(left,right,bottom,top,n,_comparisonCamera.farClipPlane);
         }
 
         public void Refresh()

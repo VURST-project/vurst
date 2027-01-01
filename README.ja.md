@@ -25,4 +25,4 @@ Unityを閉じて PowerShell で `./scripts/enable-sensing.ps1` を実行する�
 
 Spout受信検証: `-batchmode -force-d3d11 -vurst-spout-validation` で合成図形のみを送信する検証用送信機 VURST-Validation を90秒間起動する。カメラ・マイク・VRMは使用しない。
 
-[OBS検証結果](docs/obs-validation.ja.md)を参照。
+OBSでは対応バージョンの[Spout2 Captureプラグイン](https://github.com/Off-World-Live/obs-spout2-plugin/releases)を導入し、送信名VURSTと合成モードPremultiplied Alphaを選択する。両アプリは同じGPUを使用する。

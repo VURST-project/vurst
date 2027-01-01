@@ -19,6 +19,10 @@ namespace Vurst
         readonly Action<Vector3,Vector3> _applyPlacement;
         readonly UnityEngine.Camera _viewCamera;
         readonly RenderTexture _viewTexture;
+        readonly UnityEngine.Camera _comparisonCamera;
+        readonly RenderTexture _comparisonTexture;
+        readonly UniversalRenderPipeline.SingleCameraRequest _comparisonRequest;
+        float _inputAspect;
         readonly UniversalRenderPipeline.SingleCameraRequest _request;
         readonly VisualElement _overlay;
         readonly Button[] _modeButtons=new Button[3];
@@ -37,6 +41,8 @@ namespace Vurst
         const float AxisLength=.24f;
         public VisualElement Element { get; }
         public RenderTexture LocalTexture => _viewTexture;
+        public RenderTexture ComparisonTexture => _comparisonTexture;
+        internal UnityEngine.Camera ComparisonCamera => _comparisonCamera;
 
         public PhysicalCameraViewport(StudioCamera studio, AvatarSession avatar, CameraCalibration calibration,
             Func<float> sideOffsetCm, Action<Vector3,Vector3> applyPlacement)
@@ -66,6 +72,16 @@ namespace Vurst
             _viewCamera.clearFlags=CameraClearFlags.SolidColor;
             _viewCamera.backgroundColor=new Color(.07f,.085f,.105f,1);
             _request=new UniversalRenderPipeline.SingleCameraRequest {destination=_viewTexture};
+
+            // This second local view looks through the configured physical camera, not the orbit viewer.
+            _comparisonTexture=new RenderTexture(640,360,24,RenderTextureFormat.ARGB32) {
+                name="VURST local physical camera comparison",filterMode=FilterMode.Bilinear,useMipMap=false
+            };
+            _comparisonCamera=new GameObject("VURST physical camera comparison").AddComponent<UnityEngine.Camera>();
+            _comparisonCamera.CopyFrom(_viewCamera);
+            _comparisonCamera.enabled=false;
+            _comparisonCamera.targetTexture=_comparisonTexture;
+            _comparisonRequest=new UniversalRenderPipeline.SingleCameraRequest {destination=_comparisonTexture};
 
             Element=new VisualElement { name="physical-camera-viewport" };
             Element.style.flexGrow=1;
@@ -178,6 +194,34 @@ namespace Vurst
             _viewCamera.transform.SetPositionAndRotation(pivot+rotation*Vector3.back*_viewDistance,rotation);
         }
 
+        public void SetInputAspect(float aspect)
+        {
+            _inputAspect=float.IsFinite(aspect)&&aspect>0?Mathf.Clamp(aspect,.1f,10f):0;
+        }
+
+        void UpdateComparison()
+        {
+            var eye=EyeAnchor();
+            _comparisonCamera.transform.SetPositionAndRotation(WorldPosition(eye,PlacementCm()),CameraRotation());
+            float horizontal=Mathf.Tan(_calibration.HorizontalFov*.5f*Mathf.Deg2Rad);
+            float vertical=Mathf.Tan(_calibration.VerticalFov*.5f*Mathf.Deg2Rad);
+            float aspect=_inputAspect>0?_inputAspect:Mathf.Clamp(horizontal/vertical,.1f,10f);
+            int width=aspect>=1?640:Mathf.Max(1,Mathf.RoundToInt(640*aspect));
+            int height=aspect>=1?Mathf.Max(1,Mathf.RoundToInt(640/aspect)):640;
+            if(_comparisonTexture.width!=width||_comparisonTexture.height!=height)
+            {
+                if(RenderTexture.active==_comparisonTexture)RenderTexture.active=null;
+                _comparisonTexture.Release();_comparisonTexture.width=width;_comparisonTexture.height=height;
+            }
+            if(!_comparisonTexture.IsCreated())_comparisonTexture.Create();
+            _comparisonCamera.aspect=(float)width/height;
+            _comparisonCamera.fieldOfView=_calibration.VerticalFov;
+            // Both calibrated angular extents must be respected, even for non-square pixels
+            // or manually entered FOVs that do not match the capture aspect exactly.
+            float n=_comparisonCamera.nearClipPlane;
+            _comparisonCamera.projectionMatrix=Matrix4x4.Frustum(-horizontal*n,horizontal*n,-vertical*n,vertical*n,n,_comparisonCamera.farClipPlane);
+        }
+
         public void Refresh()
         {
             if(!_active||_disposed)return;
@@ -193,6 +237,9 @@ namespace Vurst
             UpdateView();
             if(RenderPipeline.SupportsRenderRequest(_viewCamera,_request))
                 RenderPipeline.SubmitRenderRequest(_viewCamera,_request);
+            UpdateComparison();
+            if(RenderPipeline.SupportsRenderRequest(_comparisonCamera,_comparisonRequest))
+                RenderPipeline.SubmitRenderRequest(_comparisonCamera,_comparisonRequest);
             _overlay.MarkDirtyRepaint();
         }
 
@@ -401,6 +448,12 @@ namespace Vurst
             _disposed=true;
             Element.RemoveFromHierarchy();
             if(_viewCamera){_viewCamera.targetTexture=null;UnityEngine.Object.Destroy(_viewCamera.gameObject);}
+            if(_comparisonCamera){_comparisonCamera.targetTexture=null;UnityEngine.Object.Destroy(_comparisonCamera.gameObject);}
+            if(_comparisonTexture)
+            {
+                if(RenderTexture.active==_comparisonTexture)RenderTexture.active=null;
+                _comparisonTexture.Release();UnityEngine.Object.Destroy(_comparisonTexture);
+            }
             if(_viewTexture)
             {
                 if(RenderTexture.active==_viewTexture)RenderTexture.active=null;

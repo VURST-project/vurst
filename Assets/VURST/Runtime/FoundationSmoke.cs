@@ -90,7 +90,41 @@ namespace Vurst
             if(physical==null||physical.style.display.value!=DisplayStyle.Flex||!studio.CalibrationPreviewTexture||
                 studio.CalibrationPreviewTexture==rig.Camera.targetTexture||sender.sourceTexture!=rig.Camera.targetTexture)
             {Fail("Physical camera authoring view is not isolated from output.");yield break;}
+            var comparisonPanel=root.Q<VisualElement>("calibration-comparison-panel");
+            var comparisonImage=root.Q<Image>("calibration-comparison-image");
+            var comparison=studio.CalibrationViewport;
+            var compareTarget=comparison.ComparisonTexture;
+            if(comparisonPanel==null||comparisonPanel.style.display.value!=DisplayStyle.Flex||
+                comparisonImage?.image!=compareTarget||compareTarget==rig.Camera.targetTexture||
+                compareTarget==studio.CalibrationPreviewTexture||studio.LatestCameraFrame!=null)
+            {Fail("Physical comparison UI or target isolation failed.");yield break;}
+            var compareFrame=new CameraFrame(640,360,90,false,999,Time.realtimeSinceStartupAsDouble,new byte[640*360*4]);
+            studio.UpdatePreviewFrame(compareFrame,true);
+            var raw=root.Q(className:"camera-debug-image") as Image;
+            for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
+            var compareCam=comparison.ComparisonCamera;
+            float hfov=fovH.value;
+            var vfov=root.Q<FloatField>("physical-vertical-fov").value;
+            if(!compareTarget.IsCreated()||Mathf.Abs((float)compareTarget.width/compareTarget.height-360f/640)>.01f||
+                raw?.image==null||Mathf.Abs((float)raw.image.width/raw.image.height-360f/640)>.01f||
+                Mathf.Abs(compareCam.projectionMatrix.m00-1/Mathf.Tan(hfov*.5f*Mathf.Deg2Rad))>.01f||
+                Mathf.Abs(compareCam.projectionMatrix.m11-1/Mathf.Tan(vfov*.5f*Mathf.Deg2Rad))>.01f)
+            {Fail("Comparison input aspect or independent calibrated FOV incorrect.");yield break;}
+            var compareCube=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var compareMaterial=new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            compareMaterial.SetColor("_BaseColor",Color.red);
+            compareCube.GetComponent<Renderer>().sharedMaterial=compareMaterial;
+            compareCube.transform.position=compareCam.transform.position+compareCam.transform.forward*.6f;
+            compareCube.transform.localScale=Vector3.one*.15f;
+            for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
+            var comparePixel=Read(compareTarget,compareTarget.width/2,compareTarget.height/2);
+            if(comparePixel.r<.8f||comparePixel.g>.2f||sender.sourceTexture!=rig.Camera.targetTexture)
+            {Fail("Physical camera render did not show the scene through calibrated pose.");yield break;}
+            Destroy(compareCube);Destroy(compareMaterial);
             studio.SelectTab(2);yield return null;
+            if(comparisonPanel.style.display.value!=DisplayStyle.None||raw.image!=null)
+            {Fail("Comparison remained active outside calibration.");yield break;}
+            Debug.Log("VURST_CALIBRATION_COMPARISON_PASS: upright input aspect, calibrated projection, actual render pixels, isolated output, tab visibility");
             var cropWidth=root.Q<FloatField>("crop-field-2");
             if(cropWidth==null){Fail("Crop control missing.");yield break;}
             cropWidth.value=50;
@@ -277,6 +311,21 @@ namespace Vurst
                 Destroy(image);
                 if(visible < 100) { Fail("VRM output contains no visible pixels."); yield break; }
                 Debug.Log($"VURST_VRM_PASS: loaded avatar, mouth preset, failed load preserves avatar, {visible} visible pixels.");
+                studio.SelectTab(3);
+                for(int i=0;i<12;i++)yield return new WaitForEndOfFrame();
+                old=RenderTexture.active;
+                RenderTexture.active=compareTarget;
+                var comparisonReadback=new Texture2D(compareTarget.width,compareTarget.height,TextureFormat.RGBA32,false);
+                comparisonReadback.ReadPixels(new Rect(0,0,compareTarget.width,compareTarget.height),0,0);
+                comparisonReadback.Apply();
+                RenderTexture.active=old;
+                var colors=new System.Collections.Generic.HashSet<int>();
+                foreach(var pixel in comparisonReadback.GetPixels32())colors.Add((pixel.r/16)*256+(pixel.g/16)*16+pixel.b/16);
+                Destroy(comparisonReadback);
+                if(colors.Count<8||sender.sourceTexture!=rig.Camera.targetTexture)
+                {Fail("Loaded avatar did not render in the physical camera comparison.");yield break;}
+                studio.SelectTab(0);
+                Debug.Log("VURST_CALIBRATION_AVATAR_PASS: loaded VRM rendered in independent physical camera view");
             }
             int fixtureIndex=Array.IndexOf(arg,"-vurst-sensing-fixtures");
             if(fixtureIndex>=0&&fixtureIndex+1<arg.Length)

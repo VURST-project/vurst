@@ -75,7 +75,9 @@ namespace Vurst
         float _manualHfov=70,_manualVfov=43;
 
         Toggle _cameraDebugToggle;
-        VisualElement _cameraDebugPanel;
+        VisualElement _cameraDebugPanel,_calibrationComparisonPanel;
+        Label _cameraPreviewTitle,_comparisonStatus;
+        Image _comparisonImage;
         Image _cameraDebugImage;
         CameraDebugPreview _cameraDebug;
         double _captureStarted,_nextDeviceRefresh;
@@ -102,6 +104,7 @@ namespace Vurst
         string _models;
         public CameraFrame LatestCameraFrame => _capture?.LatestFrame;
         internal RenderTexture CalibrationPreviewTexture=>_physicalViewport?.LocalTexture;
+        internal PhysicalCameraViewport CalibrationViewport=>_physicalViewport;
         internal ContextTips ContextHelp=>_contextTips;
         internal Rect CropBounds=>_crop.Bounds;
 
@@ -181,15 +184,19 @@ namespace Vurst
             for(int i=0;i<_pages.Count;i++){_pages[i].style.display=i==index?DisplayStyle.Flex:DisplayStyle.None;_tabs[i].EnableInClassList("selected",i==index);}
             _contextTips?.Hide();
             if(_cropEditing&&index!=2)SetCropEditing(false);
-            SyncDiagnostics();
+            SyncDiagnostics();RefreshCameraPreview(true);
         }
         void SyncDiagnostics()
         {
             bool fullCrop=_cropEditing && _activeTab==2;
             if(_virtualViewport!=null)_virtualViewport.style.display=_activeTab==3||fullCrop?DisplayStyle.None:DisplayStyle.Flex;
-            _physicalViewport?.SetActive(_activeTab==3);
+            bool comparing=_activeTab==3;
+            _physicalViewport?.SetActive(comparing);
+            if(_calibrationComparisonPanel!=null)_calibrationComparisonPanel.style.display=comparing?DisplayStyle.Flex:DisplayStyle.None;
+            _diagnosticRow?.EnableInClassList("calibration-comparison",comparing);
+            if(_cameraPreviewTitle!=null)_cameraPreviewTitle.text=comparing?"実カメラ（全体）":"カメラプレビュー";
             if(_cameraDebugPanel!=null&&_cameraDebugToggle!=null){
-                _cameraDebugPanel.style.display=_cameraDebugToggle.value&&(_activeTab==2||_activeTab==3)?DisplayStyle.Flex:DisplayStyle.None;
+                _cameraDebugPanel.style.display=(comparing||(_cameraDebugToggle.value&&_activeTab==2))?DisplayStyle.Flex:DisplayStyle.None;
                 _cameraDebugPanel.EnableInClassList("crop-editor-active",fullCrop);
             }
             _diagnosticRow?.EnableInClassList("crop-editor-active",fullCrop);
@@ -381,10 +388,20 @@ namespace Vurst
         void RefreshCameraPreview(bool clear=false){
             if(_cameraDebug==null||_cameraDebugImage==null)return;
             if(clear){_cameraDebugImage.image=null;_cameraDebug.Clear();}
-            if(_cameraDebugToggle==null||!_cameraDebugToggle.value||(_activeTab!=2&&_activeTab!=3))return;
+            bool comparing=_activeTab==3;
+            if(!comparing&&(_cameraDebugToggle==null||!_cameraDebugToggle.value||_activeTab!=2))return;
             var frame=_capture?.LatestFrame;
             if(frame==null||Time.realtimeSinceStartupAsDouble-frame.TimestampSeconds>1)return;
-            _cameraDebug.UpdateFrame(_cropEditing?frame:_crop.Apply(frame));
+            UpdatePreviewFrame(frame,comparing);
+        }
+        internal void UpdatePreviewFrame(CameraFrame frame,bool comparing)
+        {
+            if(comparing)
+            {
+                CameraDebugPreview.Dimensions(frame,out int w,out int h);
+                _physicalViewport?.SetInputAspect((float)w/h);
+            }
+            _cameraDebug.UpdateFrame(comparing||_cropEditing?frame:_crop.Apply(frame));
             _cameraDebugImage.image=_cameraDebug.Texture;
             _cropLayer?.MarkDirtyRepaint();
         }
@@ -644,12 +661,20 @@ namespace Vurst
             var diagnosticRow=new VisualElement();_diagnosticRow=diagnosticRow;diagnosticRow.AddToClassList("diagnostic-row");preview.Add(diagnosticRow);
             _cameraDebugPanel=new VisualElement();_cameraDebugPanel.AddToClassList("camera-debug-panel");
             _cameraDebugPanel.style.display=DisplayStyle.None;
-            _cameraDebugPanel.Add(LeftLabel("カメラプレビュー"));
+            _cameraPreviewTitle=(Label)LeftLabel("カメラプレビュー");_cameraDebugPanel.Add(_cameraPreviewTitle);
             _cameraDebugImage=new Image{scaleMode=ScaleMode.ScaleToFit};_cameraDebugImage.AddToClassList("camera-debug-image");
             _cameraPreviewSurface=new VisualElement();_cameraPreviewSurface.AddToClassList("camera-preview-surface");_cameraDebugPanel.Add(_cameraPreviewSurface);
             _cameraDebugImage.pickingMode=PickingMode.Ignore;_cameraPreviewSurface.Add(_cameraDebugImage);BindCropOverlay();
             _cameraDebugStatus=new Label("入力待ち");_cameraDebugPanel.Add(_cameraDebugStatus);
             diagnosticRow.Add(_cameraDebugPanel);
+            _calibrationComparisonPanel=new VisualElement{name="calibration-comparison-panel"};
+            _calibrationComparisonPanel.AddToClassList("camera-debug-panel");
+            _calibrationComparisonPanel.style.display=DisplayStyle.None;
+            _calibrationComparisonPanel.Add(LeftLabel("アバター（物理カメラ）"));
+            _comparisonImage=new Image{name="calibration-comparison-image",image=_physicalViewport.ComparisonTexture,scaleMode=ScaleMode.ScaleToFit,pickingMode=PickingMode.Ignore};
+            _comparisonImage.AddToClassList("camera-debug-image");_calibrationComparisonPanel.Add(_comparisonImage);
+            _comparisonStatus=new Label("VRM未読込");_calibrationComparisonPanel.Add(_comparisonStatus);
+            diagnosticRow.Add(_calibrationComparisonPanel);
 
             _cameraDebugToggle.RegisterValueChangedCallback(evt=>{
                 SyncDiagnostics();
@@ -932,6 +957,7 @@ namespace Vurst
             FlushSettings();_settingsReady=false;StopCaptureChannels();
             if(_cameraDebugImage!=null)_cameraDebugImage.image=null;
             _cameraDebug?.Dispose();_cameraDebug=null;
+            if(_comparisonImage!=null)_comparisonImage.image=null;
             _crop.ClearCache();_physicalViewport?.Dispose();_physicalViewport=null;
             _contextTips?.Dispose();_contextTips=null;
             _sensing?.Dispose();
@@ -952,6 +978,12 @@ namespace Vurst
             {
                 PollCameraRestart();
                 if(!_capture.Active&&now>=_nextDeviceRefresh)RefreshCameras(false);
+            }
+            if(_activeTab==3&&_comparisonStatus!=null)
+            {
+                _comparisonStatus.text=_avatar&&_avatar.Avatar?"配置・FOVを反映":"VRM未読込";
+                if(_capture==null||!_capture.Active)_cameraDebugStatus.text="カメラ OFF";
+                else if(_capture.LatestFrame==null)_cameraDebugStatus.text="入力待ち";
             }
             if(_capture!=null&&_capture.Active)
             {
@@ -974,7 +1006,7 @@ namespace Vurst
                         {
                             _cameraStatus.text=$"{frame.Width} × {frame.Height}";
                         }
-                        if(_cameraDebugToggle.value&&now-_metricStart>=.5)
+                        if((_activeTab==3||_cameraDebugToggle.value)&&now-_metricStart>=.5)
                             _cameraDebugStatus.text=age>1?"入力停止":$"{frame.Width} × {frame.Height} · {frame.RotationDegrees}°";
                     }
                     else if(now-_captureStarted>2){_cameraStatus.text="入力待ち";_cameraStatus.tooltip=_capture.ProviderStatus;}

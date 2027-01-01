@@ -103,6 +103,8 @@ namespace Vurst
             {Fail("Camera device refresh selection failed.");yield break;}
             if(!VrmFilePicker.ValidateLayout()){Fail("Native file picker layout is invalid.");yield break;}
             if(!CameraInputCropValidation.ValidateSynthetic()){Fail("Camera crop orientation or cache failed.");yield break;}
+            if(!CropDragGeometry.ValidateSynthetic()){Fail("Crop drag handles, move, resize or bounds failed.");yield break;}
+            Debug.Log("VURST_CROP_DRAG_PASS: eight handles, move, resize, redraw and boundaries");
             var debugToggle=ui.rootVisualElement.Q<Toggle>("camera-debug-toggle");
             if(debugToggle==null||debugToggle.value){Fail("Camera debug must be off by default.");yield break;}
             var marker=new byte[24];

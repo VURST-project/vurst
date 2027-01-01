@@ -37,6 +37,8 @@ namespace Vurst
         Button _cropEditButton;
         bool _cropEditing,_cropDragging;
         Rect _cropDraft;
+        CropDragMode _cropHover=CropDragMode.None,_cropDragMode=CropDragMode.None;
+        int _cropPointer=-1;
         double _cropChangedAt;
 
         TextField _path;
@@ -290,7 +292,7 @@ namespace Vurst
             var box=Section(tracking,"入力Crop");
             _cropEditButton=new Button(()=>SetCropEditing(!_cropEditing)){text="範囲編集",name="crop-edit"};
             box.Add(_cropEditButton);
-            _contextTips.Attach(box,_cropEditButton,"元画像上でドラッグして推論に使用する範囲を指定します。");
+            _contextTips.Attach(box,_cropEditButton,"枠内をドラッグして移動し、角や辺をつかんでサイズ変更します。枠外をドラッグすると新しい範囲になります。");
             _cropFields=new FloatField[4];
             var labels=new[]{"X (%)","Y (%)","幅 (%)","高さ (%)"};
             for(int i=0;i<4;i++){
@@ -300,8 +302,8 @@ namespace Vurst
             box.Add(new Button(()=>SetCrop(new Rect(0,0,1,1))){text="リセット"});
             SyncCropFields();
         }
-        void SyncCropFields(){
-            if(_cropFields==null)return;var r=_crop.Bounds;
+        void SyncCropFields(Rect? draft=null){
+            if(_cropFields==null)return;var r=draft??_crop.Bounds;
             var values=new[]{r.x,r.y,r.width,r.height};
             for(int i=0;i<4;i++)_cropFields[i].SetValueWithoutNotify(Mathf.Round(values[i]*1000)/10);
         }
@@ -317,7 +319,7 @@ namespace Vurst
             if(!_cropEditing)RefreshCameraPreview(true);
         }
         void SetCropEditing(bool edit){
-            _cropEditing=edit;_cropDragging=false;
+            _cropEditing=edit;CancelCropDrag();
             if(_cropEditButton!=null)_cropEditButton.text=edit?"編集完了":"範囲編集";
             if(edit&&_cameraDebugToggle!=null)_cameraDebugToggle.value=true;
             SyncDiagnostics();RefreshCameraPreview(true);
@@ -340,6 +342,13 @@ namespace Vurst
             Vector2 dim=new Vector2(t.width*k,t.height*k);
             return new Rect((size-dim)*.5f,dim);
         }
+        void CancelCropDrag()
+        {
+            _cropDragging=false;_cropDragMode=CropDragMode.None;_cropHover=CropDragMode.None;
+            int pointer=_cropPointer;_cropPointer=-1;
+            if(_cropLayer!=null&&pointer>=0&&_cropLayer.HasPointerCapture(pointer))_cropLayer.ReleasePointer(pointer);
+            SyncCropFields();_cropLayer?.MarkDirtyRepaint();
+        }
         void BindCropOverlay()
         {
             _cropLayer=new VisualElement(){name="camera-crop-overlay"};_cropLayer.AddToClassList("camera-crop-overlay");
@@ -347,34 +356,71 @@ namespace Vurst
             _cropLayer.generateVisualContent+=ctx=>{
                 var r=CropImageRect();if(r.width<1||r.height<1)return;
                 var c=_cropDragging?_cropDraft:_crop.Bounds;
-                var box=new Rect(r.x+c.x*r.width,r.y+c.y*r.height,c.width*r.width,c.height*r.height);
+                var box=CropDragGeometry.ToDisplay(r,c);
                 var pen=ctx.painter2D;
-                void Fill(Rect q){if(q.width<=0||q.height<=0)return;pen.fillColor=new Color(0,0,0,.55f);pen.BeginPath();pen.MoveTo(q.min);pen.LineTo(new Vector2(q.xMax,q.yMin));pen.LineTo(q.max);pen.LineTo(new Vector2(q.xMin,q.yMax));pen.ClosePath();pen.Fill();}
-                Fill(new Rect(r.x,r.y,r.width,box.y-r.y));
-                Fill(new Rect(r.x,box.yMax,r.width,r.yMax-box.yMax));
-                Fill(new Rect(r.x,box.y,box.x-r.x,box.height));
-                Fill(new Rect(box.xMax,box.y,r.xMax-box.xMax,box.height));
-                pen.strokeColor=new Color(.32f,.67f,1);pen.lineWidth=2;pen.BeginPath();pen.MoveTo(box.min);pen.LineTo(new Vector2(box.xMax,box.yMin));pen.LineTo(box.max);pen.LineTo(new Vector2(box.xMin,box.yMax));pen.ClosePath();pen.Stroke();
+                void Fill(Rect q,Color color){if(q.width<=0||q.height<=0)return;pen.fillColor=color;pen.BeginPath();pen.MoveTo(q.min);pen.LineTo(new Vector2(q.xMax,q.yMin));pen.LineTo(q.max);pen.LineTo(new Vector2(q.xMin,q.yMax));pen.ClosePath();pen.Fill();}
+                var shade=new Color(0,0,0,.55f);
+                Fill(new Rect(r.x,r.y,r.width,box.y-r.y),shade);
+                Fill(new Rect(r.x,box.yMax,r.width,r.yMax-box.yMax),shade);
+                Fill(new Rect(r.x,box.y,box.x-r.x,box.height),shade);
+                Fill(new Rect(box.xMax,box.y,r.xMax-box.xMax,box.height),shade);
+                var accent=new Color(.32f,.67f,1);
+                pen.strokeColor=accent;pen.lineWidth=_cropHover==CropDragMode.Move||_cropDragMode==CropDragMode.Move?3:2;
+                pen.BeginPath();pen.MoveTo(box.min);pen.LineTo(new Vector2(box.xMax,box.yMin));pen.LineTo(box.max);pen.LineTo(new Vector2(box.xMin,box.yMax));pen.ClosePath();pen.Stroke();
+                void Handle(float x,float y,CropDragMode mode){
+                    float size=CropDragGeometry.HandleSize;
+                    var outer=new Rect(x-size*.5f-1,y-size*.5f-1,size+2,size+2);
+                    Fill(outer,new Color(.07f,.09f,.12f,1));
+                    Fill(new Rect(x-size*.5f,y-size*.5f,size,size),_cropHover==mode||_cropDragMode==mode?Color.white:accent);
+                }
+                if(box.width>1&&box.height>1){
+                    Handle(box.xMin,box.yMin,CropDragMode.Left|CropDragMode.Top);
+                    Handle(box.xMax,box.yMin,CropDragMode.Right|CropDragMode.Top);
+                    Handle(box.xMin,box.yMax,CropDragMode.Left|CropDragMode.Bottom);
+                    Handle(box.xMax,box.yMax,CropDragMode.Right|CropDragMode.Bottom);
+                    Handle(box.center.x,box.yMin,CropDragMode.Top);Handle(box.center.x,box.yMax,CropDragMode.Bottom);
+                    Handle(box.xMin,box.center.y,CropDragMode.Left);Handle(box.xMax,box.center.y,CropDragMode.Right);
+                }
             };
-            Vector2 first=default;int pointer=-1;
-            Vector2 Normal(Vector2 p,Rect r)=>new Vector2(Mathf.Clamp01((p.x-r.x)/r.width),Mathf.Clamp01((p.y-r.y)/r.height));
+            Vector2 first=default;Rect before=default;
             _cropLayer.RegisterCallback<PointerDownEvent>(e=>{
-                var r=CropImageRect();if(!_cropEditing||e.button!=0||r.width<1||!r.Contains(e.localPosition))return;
-                first=Normal(e.localPosition,r);_cropDraft=new Rect(first,Vector2.zero);_cropDragging=true;pointer=e.pointerId;_cropLayer.CapturePointer(pointer);e.StopPropagation();
-            });
-            _cropLayer.RegisterCallback<PointerMoveEvent>(e=>{
-                if(!_cropDragging||e.pointerId!=pointer||!_cropLayer.HasPointerCapture(pointer))return;
-                var r=CropImageRect();if(r.width<1||r.height<1)return;
-                Vector2 end=Normal(e.localPosition,r);_cropDraft=Rect.MinMaxRect(Mathf.Min(first.x,end.x),Mathf.Min(first.y,end.y),Mathf.Max(first.x,end.x),Mathf.Max(first.y,end.y));_cropLayer.MarkDirtyRepaint();e.StopPropagation();
-            });
-            _cropLayer.RegisterCallback<PointerUpEvent>(e=>{
-                if(!_cropDragging||e.pointerId!=pointer)return;
-                _cropDragging=false;_cropLayer.ReleasePointer(pointer);pointer=-1;
-                if(_cropDraft.width>=.02f&&_cropDraft.height>=.02f)SetCrop(_cropDraft);
+                var r=CropImageRect();if(!_cropEditing||e.button!=0||r.width<1)return;
+                before=_crop.Bounds;
+                _cropDragMode=CropDragGeometry.Hit(r,before,e.localPosition);
+                if(_cropDragMode==CropDragMode.None)return;
+                first=CropDragGeometry.ToNormalized(r,e.localPosition);
+                _cropDraft=_cropDragMode==CropDragMode.New?new Rect(first,Vector2.zero):before;
+                _cropDragging=true;_cropPointer=e.pointerId;_cropLayer.CapturePointer(_cropPointer);
                 _cropLayer.MarkDirtyRepaint();e.StopPropagation();
             });
-            _cropLayer.RegisterCallback<PointerCaptureOutEvent>(_=>{_cropDragging=false;pointer=-1;_cropLayer.MarkDirtyRepaint();});
+            _cropLayer.RegisterCallback<PointerMoveEvent>(e=>{
+                var r=CropImageRect();
+                if(r.width<1||r.height<1)return;
+                if(!_cropDragging){
+                    var hit=CropDragGeometry.Hit(r,_crop.Bounds,e.localPosition);
+                    if(hit!=_cropHover){_cropHover=hit;_cropLayer.MarkDirtyRepaint();}
+                    return;
+                }
+                if(e.pointerId!=_cropPointer||!_cropLayer.HasPointerCapture(_cropPointer))return;
+                _cropDraft=CropDragGeometry.Apply(before,_cropDragMode,first,CropDragGeometry.ToNormalized(r,e.localPosition));
+                SyncCropFields(_cropDraft);_cropLayer.MarkDirtyRepaint();e.StopPropagation();
+            });
+            _cropLayer.RegisterCallback<PointerLeaveEvent>(_=>{if(!_cropDragging){_cropHover=CropDragMode.None;_cropLayer.MarkDirtyRepaint();}});
+            _cropLayer.RegisterCallback<PointerUpEvent>(e=>{
+                if(!_cropDragging||e.pointerId!=_cropPointer)return;
+                var draft=_cropDraft;var mode=_cropDragMode;
+                var r=CropImageRect();
+                if(r.width>=1&&r.height>=1)draft=CropDragGeometry.Apply(before,mode,first,CropDragGeometry.ToNormalized(r,e.localPosition));
+                CancelCropDrag();
+                if(CropDragGeometry.CanCommit(draft,mode))SetCrop(draft);
+                e.StopPropagation();
+            });
+            _cropLayer.RegisterCallback<PointerCaptureOutEvent>(_=>{
+                if(_cropDragging)CancelCropDrag();
+            });
         }
+
+
         void OnEnable()
         {
             _settingsReady=false;

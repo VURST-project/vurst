@@ -1,0 +1,33 @@
+using System;
+using System.Collections.Generic;
+using Vurst.Camera;
+using Vurst.PluginSdk;
+
+namespace Vurst
+{
+    /// <summary>Host owns the latest frame only; future sensing consumes it locally.</summary>
+    public sealed class CameraSession : IDisposable
+    {
+        readonly ICameraService _service;
+        public CameraFrame LatestFrame { get; private set; }
+        public bool Active => _service.IsRunning;
+        public CameraSession(ICameraService service = null)
+        {
+            _service = service ?? new CameraService(new WebCamTextureDriver());
+        }
+        public IReadOnlyList<CameraDevice> ListDevices() => _service.ListDevices();
+        public bool TryStart(string deviceId)
+        {
+            if (Active) return true;
+            LatestFrame = null;
+            _service.SelectDevice(deviceId);
+            return _service.TryStart();
+        }
+        public void Tick()
+        {
+            if (_service.TryReadFrame(out var frame)) LatestFrame = frame;
+        }
+        public void Stop() { try { _service.Stop(); } finally { LatestFrame = null; } }
+        public void Dispose() { try { _service.Dispose(); } finally { LatestFrame = null; } }
+    }
+}

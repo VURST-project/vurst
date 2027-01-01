@@ -16,7 +16,7 @@
 
 | 機能 | 目標 | 現状 |
 | --- | --- | --- |
-| Camera Service | 物理カメラの列挙、設定、映像取得。仮想カメラ操作はホスト側 | StudioCameraによるVRM描画あり。物理カメラ未接続 |
+| Camera Service | 物理カメラの列挙、設定、映像取得。仮想カメラ操作はホスト側 | StudioCameraによるVRM描画あり。service-cameraによるローカル入力実装済み、実機未検証 |
 | Video Service | フレームの出力と転送方式の差し替え | Spout送信コンポーネント接続済み。受信実機未検証 |
 | Audio Service | 音声デバイスとローカルの音声サンプル／音量 | マイク音量LipSync実装済み、実マイク未検証 |
 | Post Effect Service | フレーム処理。必要な場合はAlphaを保持 | 未実装 |

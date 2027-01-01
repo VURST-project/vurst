@@ -8,7 +8,8 @@
     "Unity.RenderPipelines.Universal.Runtime",
     "Unity.RenderPipelines.Core.Runtime",
     "Vurst.PluginSdk",
-    "Vurst.Audio"
+    "Vurst.Audio",
+    "Vurst.Camera"
   ],
   "autoReferenced": true
 }

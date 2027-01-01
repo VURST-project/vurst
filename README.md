@@ -16,3 +16,5 @@ See [target plugin architecture](docs/architecture.md) for the proposed SDK, ser
 
 ## License
 VURST-owned source and documentation are MIT licensed. See [LICENSE.md](LICENSE.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Camera input is provided by the official service-camera package. Refresh, select and explicitly enable a local webcam; frames remain in memory for the upcoming sensing adapter. No raw camera image is sent to OBS. Hardware verification is opt-in.

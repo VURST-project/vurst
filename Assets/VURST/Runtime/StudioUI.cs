@@ -30,7 +30,7 @@ namespace Vurst
         VisualElement _cameraDebugPanel;
         Image _cameraDebugImage;
         CameraDebugPreview _cameraDebug;
-        double _captureStarted;
+        double _captureStarted,_nextDeviceRefresh;
         double _nextSensingSubmit,_metricStart;
         int _renderFrames,_capturedFrames;
         long _lastCaptured=-1,_lastResultIndex;
@@ -106,13 +106,13 @@ namespace Vurst
             _capture = new CameraSession();
             _cameraResolution=Choice(side,"Input size",new[]{"320 x 240","640 x 480","1280 x 720","1920 x 1080"},1);
             _cameraRate=Choice(side,"Input FPS",new[]{"15","30","60"},1);
-            _deviceChoice = new DropdownField("Webcam", new System.Collections.Generic.List<string>{"Refresh to list"}, 0);
+            _deviceChoice = new DropdownField("Webcam", new System.Collections.Generic.List<string>{"Detecting cameras..."}, 0);
             side.Add(_deviceChoice);
             var refresh = new Button(RefreshCameras) { text = "Refresh cameras" }; side.Add(refresh);
             _captureToggle = new Toggle("Enable local webcam input") { name = "camera-input-toggle" }; side.Add(_captureToggle);
             _cameraStatus = new Label("Camera off") { name = "camera-input-status" }; side.Add(_cameraStatus);
             _captureToggle.RegisterValueChangedCallback(evt => {
-                if (!evt.newValue) { _capture.Stop(); _cameraStatus.text = "Camera off"; _trackingToggle.value = false; _cameraDebugToggle.value=false; }
+                if (!evt.newValue) { _capture.Stop(); _cameraStatus.text = "Camera off"; _trackingToggle.value = false; _cameraDebugToggle.value=false; RefreshCameras(); }
                 else
                 {
                     try
@@ -189,6 +189,7 @@ namespace Vurst
             });
             _status = new Label("Choose a local VRM file. Webcam, tracking, microphone and Spout are off.") { name = "status" };
             root.Add(_status);
+            RefreshCameras();
         }
         DropdownField Choice(VisualElement parent,string label,string[] values,int index)
         {
@@ -212,18 +213,28 @@ namespace Vurst
             finally { _load.SetEnabled(true); }
         }
         void SetStatus(string value) { if (_status != null) _status.text = value; }
-        void RefreshCameras()
+        void RefreshCameras()=>RefreshCameras(true);
+        void RefreshCameras(bool force)
         {
-            if (_capture.Active) return;
+            if(_capture==null||_capture.Active)return;
+            _nextDeviceRefresh=Time.realtimeSinceStartupAsDouble+2;
             try
             {
-                _devices = _capture.ListDevices();
-                _deviceChoice.choices = _devices.Count == 0
-                    ? new System.Collections.Generic.List<string>{"No camera available"} : _devices.Select(x => x.DisplayName).ToList();
-                _deviceChoice.index = 0;
-                _cameraStatus.text = _devices.Count == 0 ? "No camera available." : "Choose a camera and enable input.";
+                string selected=null;
+                if(_devices!=null&&_deviceChoice.index>=0&&_deviceChoice.index<_devices.Count)
+                    selected=_devices[_deviceChoice.index].Id;
+                var next=_capture.ListDevices();
+                if(!force&&CameraDeviceSelection.SameList(_devices,next))return;
+                _devices=next;
+                _deviceChoice.choices=next.Count==0
+                    ? new System.Collections.Generic.List<string>{"No camera available"}
+                    : next.Select(x=>x.DisplayName).ToList();
+                int index=CameraDeviceSelection.PreferredIndex(next,selected);
+                _deviceChoice.index=index<0?0:index;
+                _captureToggle.SetEnabled(next.Count>0);
+                _cameraStatus.text=next.Count==0?"No camera available.":"Choose a camera and explicitly enable input.";
             }
-            catch (System.Exception e) { _cameraStatus.text = "Camera enumeration failed: " + e.Message; }
+            catch(System.Exception e){_cameraStatus.text="Camera enumeration failed: "+e.Message;}
         }
         void OnDisable()
         {
@@ -240,6 +251,7 @@ namespace Vurst
         {
             double now=Time.realtimeSinceStartupAsDouble;
             _renderFrames++;
+            if(_capture!=null&&!_capture.Active&&now>=_nextDeviceRefresh)RefreshCameras(false);
             if(_capture!=null&&_capture.Active)
             {
                 try

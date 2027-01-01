@@ -6,7 +6,7 @@ A Windows-first VRM avatar studio for webcam-driven streaming and OBS.
 Unity 6000.3.6f1, URP, UI Toolkit, UniVRM 0.131.5 and KlakSpout 2.0.6. Open the project using Unity Hub, open Assets/VURST/Scenes/Studio.unity, then enter Play Mode. Choose a local VRM file (VRM 1.0 or migration from 0.x), adjust the camera and background, and optionally enable microphone LipSync and Spout.
 The preview and Spout use the same RGBA render texture, without including the control UI. Spout is disabled by default. Optional MediaPipe sensing is available via the independent service package. No tracking data, voice or avatar is uploaded. No personal VRM or model weights are included.
 ## Next
-Full 3D head pose and hand skeletal retargeting are next. This version maps jaw and blinks plus limited image-plane head roll; hand detections are displayed but do not drive the rig. Full-body tracking, NDI, animation are out of scope.
+This version maps jaw, blinks, limited image-plane head roll and conservative finger flexion through the normalized UniVRM control rig. Wrist orientation, arm IK, and full 3D head pose remain next. Full-body tracking, NDI, animation are out of scope.
 Reference: https://github.com/homuler/MediaPipeUnityPlugin/releases/tag/v0.16.3
 
 ## Verification
@@ -24,4 +24,8 @@ Camera input is provided by the official service-camera package. Refresh, select
 ## Optional local sensing
 Close Unity and run `./scripts/enable-sensing.ps1` in PowerShell. This validates pinned upstream assets and adds the native UPM tarball and Sensing service to the local manifest. It does not activate devices. Reopen Unity, refresh/select/enable the webcam, then explicitly enable face/hand tracking. Models live locally under StreamingAssets/Models and are not committed. The default checked-in manifest remains buildable without MediaPipe. Local manifest/lock changes are intentionally not committed. Run the script with -Disable to remove the optional provider.
 
-A separate worker receives the newest frame at most ten times a second; no frame backlog or raw image output. Failed, absent and stale detections clear the pose. Microphone owns jaw while microphone LipSync is active. Hand retargeting and physical webcam calibration remain unverified.
+A separate worker receives the newest frame at most ten times a second; no frame backlog or raw image output. Failed, absent and stale detections clear the pose. Microphone owns jaw while microphone LipSync is active. Finger flexion uses geometric joint angles and returns to neutral on lost tracking. Physical webcam calibration, wrist orientation and arm IK remain unverified or unimplemented.
+
+For local OBS verification, launch the player with `-batchmode -force-d3d11 -vurst-spout-validation` to send synthetic geometry only as VURST-Validation for 90 seconds. This mode does not load an avatar or activate capture devices.
+
+See [OBS verification results](docs/obs-validation.md).

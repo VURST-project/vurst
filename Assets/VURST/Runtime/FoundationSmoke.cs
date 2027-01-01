@@ -94,6 +94,34 @@ namespace Vurst
                 if(!head||Quaternion.Angle(tilted,head.localRotation)<1||session.Avatar.Runtime.Expression.GetWeight(ExpressionKey.Aa)>.001f)
                 {Fail("VRM head reset or mouth reset failed.");yield break;}
                 Debug.Log("VURST_FACE_RIG_PASS: mouth and head roll, reset");
+                var handPoints=new SensingPoint[21];handPoints[0]=new SensingPoint(.5f,.75f,0);
+                for(int f=0;f<5;f++)
+                {
+                    int j=1+f*4;float x=.3f+.1f*f;
+                    handPoints[j]=new SensingPoint(x,.55f,0);handPoints[j+1]=new SensingPoint(x,.42f,0);
+                    handPoints[j+2]=new SensingPoint(x,.42f,-.1f);handPoints[j+3]=new SensingPoint(x,.49f,-.15f);
+                }
+                var handSample=new SensingSample(new SensingFrame(2,0,null,null,new[]{
+                    new SensedHand(HandSide.Left,.95f,handPoints),new SensedHand(HandSide.Right,.95f,handPoints)}),4f/3f);
+                if(HandPose.From(handSample,HandSide.Left)[4]<50||HandPose.From(null,HandSide.Right)[4]!=0)
+                {Fail("Hand angle mapping failed.");yield break;}
+                var control=session.Avatar.Runtime.ControlRig;
+                var left=control?.GetBoneTransform(HumanBodyBones.LeftIndexIntermediate);var right=control?.GetBoneTransform(HumanBodyBones.RightIndexIntermediate);
+                if(!left||!right){Fail("Fixture avatar lacks index finger control bones.");yield break;}
+                var neutralLeft=left.localRotation;var neutralRight=right.localRotation;
+                var leftTarget=control.Bones[HumanBodyBones.LeftIndexDistal].ControlTarget;
+                var rightTarget=control.Bones[HumanBodyBones.RightIndexDistal].ControlTarget;
+                var leftStart=leftTarget.position;var rightStart=rightTarget.position;
+                session.ApplyHands(handSample);
+                if(Quaternion.Angle(left.localRotation,neutralLeft)<50||Quaternion.Angle(right.localRotation,neutralRight)<50)
+                {Fail("Hand flexion did not reach both rig controls.");yield break;}
+                yield return null;
+                if(Vector3.Distance(leftStart,leftTarget.position)<.0001f||Vector3.Distance(rightStart,rightTarget.position)<.0001f)
+                {Fail("Control rig did not move the rendered skeleton.");yield break;}
+                session.ApplyHands(null);
+                if(Quaternion.Angle(left.localRotation,neutralLeft)>.1f||Quaternion.Angle(right.localRotation,neutralRight)>.1f)
+                {Fail("Lost hand did not restore neutral pose.");yield break;}
+                Debug.Log("VURST_HAND_RIG_PASS: both index joints flex, target skeleton moves and resets");
                 rig.SetBackground(true,Color.clear);
                 for (int i=0;i<8;i++) yield return new WaitForEndOfFrame();
                 var old = RenderTexture.active;
@@ -138,6 +166,11 @@ namespace Vurst
                     {
                         var avatar=FindFirstObjectByType<AvatarSession>();
                         if(avatar.Avatar){avatar.ApplyFace(FacePose.From(sample),false);yield return null;avatar.ApplyFace(default,false);}
+                    }
+                    if(sequence==2)
+                    {
+                        var avatar=FindFirstObjectByType<AvatarSession>();
+                        if(avatar.Avatar){avatar.ApplyHands(sample);yield return null;avatar.ApplyHands(null);}
                     }
                     sequence++;
                 }

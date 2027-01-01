@@ -1,0 +1,407 @@
+using System;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.UIElements;
+
+namespace Vurst
+{
+    /// <summary>
+    /// Local authoring view for the physical webcam placement. The viewer camera and render target
+    /// are independent of the virtual scene camera and Spout. The webcam proxy, frustum and gizmo
+    /// are drawn by UI Toolkit, never inserted into the streamed scene.
+    /// </summary>
+    public sealed class PhysicalCameraViewport : IDisposable
+    {
+        readonly AvatarSession _avatar;
+        readonly CameraCalibration _calibration;
+        readonly Func<float> _sideOffsetCm;
+        readonly Action<Vector3,Vector3> _applyPlacement;
+        readonly UnityEngine.Camera _viewCamera;
+        readonly RenderTexture _viewTexture;
+        readonly UniversalRenderPipeline.SingleCameraRequest _request;
+        readonly VisualElement _overlay;
+        readonly Button[] _modeButtons=new Button[3];
+        int _mode, _pointer=-1, _dragMode, _axis=-1;
+        Vector2 _lastPointer, _rotationTangent;
+        float _rotationDegreesPerPixel;
+        bool _active, _disposed;
+        float _viewYaw=135, _viewPitch=19, _viewDistance=2.55f;
+        double _nextRender;
+        UnityEngine.Object _eyeAvatar;
+        Vector3 _eyeLocal=new Vector3(0,1.53f,0);
+        static readonly Vector3[] Axes={Vector3.right,Vector3.up,Vector3.forward};
+        static readonly Color[] AxisColors={new Color(.95f,.36f,.31f),new Color(.32f,.85f,.49f),new Color(.35f,.65f,1f)};
+        static readonly Color CameraColor=new Color(.96f,.76f,.32f);
+        static readonly Color FrustumColor=new Color(.45f,.69f,1f,.73f);
+        const float AxisLength=.24f;
+        public VisualElement Element { get; }
+        public RenderTexture LocalTexture => _viewTexture;
+
+        public PhysicalCameraViewport(StudioCamera studio, AvatarSession avatar, CameraCalibration calibration,
+            Func<float> sideOffsetCm, Action<Vector3,Vector3> applyPlacement)
+        {
+            if(!studio||!studio.Camera)throw new ArgumentException("Studio camera required.",nameof(studio));
+            _avatar=avatar;
+            _calibration=calibration??throw new ArgumentNullException(nameof(calibration));
+            _sideOffsetCm=sideOffsetCm??throw new ArgumentNullException(nameof(sideOffsetCm));
+            _applyPlacement=applyPlacement??throw new ArgumentNullException(nameof(applyPlacement));
+
+            // No proxy GameObjects, no layer modifications, no display/stream target changes.
+            _viewTexture=new RenderTexture(960,540,24,RenderTextureFormat.ARGB32) {
+                name="VURST local calibration", filterMode=FilterMode.Bilinear, useMipMap=false
+            };
+            var cameraObject=new GameObject("VURST local physical camera authoring view");
+            _viewCamera=cameraObject.AddComponent<UnityEngine.Camera>();
+            _viewCamera.enabled=false;
+            _viewCamera.CopyFrom(studio.Camera);
+            _viewCamera.enabled=false;
+            _viewCamera.targetTexture=_viewTexture;
+            _viewCamera.rect=new Rect(0,0,1,1);
+            _viewCamera.aspect=960f/540f;
+            _viewCamera.orthographic=false;
+            _viewCamera.fieldOfView=42;
+            _viewCamera.nearClipPlane=.03f;
+            _viewCamera.farClipPlane=80;
+            _viewCamera.clearFlags=CameraClearFlags.SolidColor;
+            _viewCamera.backgroundColor=new Color(.07f,.085f,.105f,1);
+            _request=new UniversalRenderPipeline.SingleCameraRequest {destination=_viewTexture};
+
+            Element=new VisualElement { name="physical-camera-viewport" };
+            Element.style.flexGrow=1;
+            Element.style.minHeight=0;
+            Element.style.minWidth=0;
+            Element.style.position=Position.Relative;
+            Element.style.backgroundColor=new Color(.07f,.085f,.105f,1);
+            Element.style.overflow=Overflow.Hidden;
+            Element.style.display=DisplayStyle.None;
+            var image=new Image { image=_viewTexture, scaleMode=ScaleMode.ScaleToFit, pickingMode=PickingMode.Ignore };
+            image.style.flexGrow=1;
+            image.style.minHeight=0;image.style.minWidth=0;
+            Element.Add(image);
+            _overlay=new VisualElement { pickingMode=PickingMode.Ignore };
+            _overlay.style.position=Position.Absolute;
+            _overlay.style.left=0;_overlay.style.right=0;_overlay.style.top=0;_overlay.style.bottom=0;
+            _overlay.generateVisualContent+=DrawOverlay;
+            Element.Add(_overlay);
+
+            var tools=new VisualElement();
+            tools.AddToClassList("row");
+            tools.style.position=Position.Absolute;tools.style.left=10;tools.style.top=8;
+            for(int i=0;i<3;i++)
+            {
+                int index=i;
+                var button=new Button(()=>SetMode(index)){text=new[]{"移動","回転","視点"}[i],tooltip=new[]{"軸をドラッグして移動","リングをドラッグして回転 / Shiftでロール","ドラッグして視点回転"}[i]};
+                button.AddToClassList("physical-gizmo-mode");
+                _modeButtons[i]=button;tools.Add(button);
+            }
+            tools.Add(new Button(ResetView){text="視点リセット"});
+            Element.Add(tools);
+            var hint=new Label("物理カメラ   /   ローカル");
+            hint.pickingMode=PickingMode.Ignore;
+            hint.style.position=Position.Absolute;hint.style.left=12;hint.style.bottom=9;
+            hint.style.color=new Color(.65f,.73f,.84f);
+            hint.style.fontSize=12;
+            Element.Add(hint);
+            SetMode(0);
+            BindPointerEvents();
+            Element.RegisterCallback<GeometryChangedEvent>(_=>Refresh());
+        }
+
+        void SetMode(int mode)
+        {
+            _mode=mode;
+            for(int i=0;i<_modeButtons.Length;i++)
+            {
+                _modeButtons[i].EnableInClassList("selected",i==mode);
+                _modeButtons[i].style.backgroundColor=i==mode?new Color(.15f,.31f,.49f):new Color(.15f,.18f,.23f);
+            }
+        }
+
+        /// <summary>Enabling this viewer never enables the physical webcam.</summary>
+        public void SetActive(bool active)
+        {
+            if(_disposed)return;
+            _active=active;
+            Element.style.display=active?DisplayStyle.Flex:DisplayStyle.None;
+            if(active)
+            {
+                if(!_viewTexture.IsCreated())_viewTexture.Create();
+                Refresh();
+            }
+            else if(_pointer>=0)
+            {
+                if(Element.HasPointerCapture(_pointer))Element.ReleasePointer(_pointer);
+                _pointer=-1;
+            }
+        }
+
+        public void ResetView()
+        {
+            _viewYaw=135;_viewPitch=19;_viewDistance=2.55f;
+            Refresh();
+        }
+
+        Vector3 EyeAnchor()
+        {
+            // Cache the eye anchor for the loaded avatar. It represents the seated person's
+            // neutral eye location, not a point that rotates with the tracked head.
+            var model=_avatar?_avatar.Avatar:null;
+            if(_eyeAvatar!=(UnityEngine.Object)model)
+            {
+                _eyeAvatar=model;
+                _eyeLocal=new Vector3(0,1.53f,0);
+                if(model)
+                {
+                    bool hasLeft=model.TryGetBoneTransform(HumanBodyBones.LeftEye,out var left);
+                    bool hasRight=model.TryGetBoneTransform(HumanBodyBones.RightEye,out var right);
+                    if(hasLeft&&left&&hasRight&&right)
+                        _eyeLocal=_avatar.transform.InverseTransformPoint((left.position+right.position)*.5f);
+                    else if(model.TryGetBoneTransform(HumanBodyBones.Head,out var head)&&head)
+                        _eyeLocal=_avatar.transform.InverseTransformPoint(head.position+Vector3.up*.08f);
+                }
+            }
+            return _avatar?_avatar.transform.TransformPoint(_eyeLocal):_eyeLocal;
+        }
+
+        Vector3 PlacementCm()=>new Vector3(_sideOffsetCm(),_calibration.HeightOffsetCm,_calibration.DistanceCm);
+        Vector3 Angles()=>new Vector3(_calibration.Pitch,_calibration.Yaw,_calibration.Roll);
+        static Vector3 WorldPosition(Vector3 eye,Vector3 placementCm)=>eye+placementCm*.01f;
+        // Camera neutral points toward the avatar (-Z); mounting correction matches CameraCalibration.
+        Quaternion CameraRotation()=>Quaternion.Euler(Angles())*Quaternion.Euler(0,180,0);
+
+        void UpdateView()
+        {
+            var eye=EyeAnchor();
+            var pivot=eye+new Vector3(0,-.14f,.3f);
+            var rotation=Quaternion.Euler(_viewPitch,_viewYaw,0);
+            _viewCamera.transform.SetPositionAndRotation(pivot+rotation*Vector3.back*_viewDistance,rotation);
+        }
+
+        public void Refresh()
+        {
+            if(!_active||_disposed)return;
+            UpdateView();
+            _overlay.MarkDirtyRepaint();
+        }
+
+        /// <summary>Call while the studio updates; renders only the active authoring view at up to 20 FPS.</summary>
+        public void Tick()
+        {
+            if(_disposed||!_active||Time.realtimeSinceStartupAsDouble<_nextRender)return;
+            _nextRender=Time.realtimeSinceStartupAsDouble+.05;
+            UpdateView();
+            if(RenderPipeline.SupportsRenderRequest(_viewCamera,_request))
+                RenderPipeline.SubmitRenderRequest(_viewCamera,_request);
+            _overlay.MarkDirtyRepaint();
+        }
+
+        Rect RenderedRect()
+        {
+            var r=_overlay.contentRect;
+            float width=Mathf.Min(r.width,r.height*(960f/540f));
+            float height=width*540f/960f;
+            return new Rect((r.width-width)*.5f,(r.height-height)*.5f,width,height);
+        }
+
+        bool Project(Vector3 point,Rect rect,out Vector2 p)
+        {
+            var viewport=_viewCamera.WorldToViewportPoint(point);
+            p=new Vector2(rect.x+viewport.x*rect.width,rect.y+(1-viewport.y)*rect.height);
+            return viewport.z>_viewCamera.nearClipPlane&&float.IsFinite(p.x)&&float.IsFinite(p.y);
+        }
+
+        void DrawOverlay(MeshGenerationContext ctx)
+        {
+            if(!_active||_disposed)return;
+            Rect rect=RenderedRect();
+            if(rect.width<1||rect.height<1)return;
+            var painter=ctx.painter2D;
+            void Line(Vector3 a,Vector3 b,Color color,float width)
+            {
+                if(!Project(a,rect,out var pa)||!Project(b,rect,out var pb))return;
+                // Clamp extreme projection coordinates to finite practical limits before Painter2D.
+                if(Mathf.Abs(pa.x)>100000||Mathf.Abs(pa.y)>100000||Mathf.Abs(pb.x)>100000||Mathf.Abs(pb.y)>100000)return;
+                painter.strokeColor=color;painter.lineWidth=width;
+                painter.BeginPath();painter.MoveTo(pa);painter.LineTo(pb);painter.Stroke();
+            }
+
+            Vector3 eye=EyeAnchor(),camera=WorldPosition(eye,PlacementCm());
+            Quaternion rotation=CameraRotation();
+            Vector3 forward=rotation*Vector3.forward,right=rotation*Vector3.right,up=rotation*Vector3.up;
+            // Eye cross and reference floor (not capture content).
+            var reference=new Color(.62f,.69f,.78f,.6f);
+            Line(eye-Vector3.right*.07f,eye+Vector3.right*.07f,reference,1.5f);
+            Line(eye-Vector3.up*.07f,eye+Vector3.up*.07f,reference,1.5f);
+            Line(eye-Vector3.forward*.07f,eye+Vector3.forward*.07f,reference,1.5f);
+            if(!_avatar||!_avatar.Avatar)
+            {
+                // Simple neutral head / shoulder reference when no model is loaded.
+                for(int i=0;i<24;i++)
+                {
+                    float a=i*2*Mathf.PI/24,b=(i+1)*2*Mathf.PI/24;
+                    Line(eye+new Vector3(Mathf.Cos(a)*.085f,Mathf.Sin(a)*.12f-.025f,0),
+                        eye+new Vector3(Mathf.Cos(b)*.085f,Mathf.Sin(b)*.12f-.025f,0),reference,1.5f);
+                }
+                Line(eye+new Vector3(0,-.145f,0),eye+new Vector3(0,-.42f,0),reference,1.5f);
+                Line(eye+new Vector3(-.22f,-.28f,0),eye+new Vector3(.22f,-.28f,0),reference,1.5f);
+            }
+            Line(camera,eye,new Color(.72f,.77f,.83f,.45f),1);
+
+            // Physical camera body is drawn in its own local basis.
+            var body=new Vector3[8];
+            for(int i=0;i<8;i++)
+            {
+                body[i]=camera+right*((i&1)==0?-.075f:.075f)+up*((i&2)==0?-.045f:.045f)+forward*((i&4)==0?-.045f:.01f);
+                for(int bit=1;bit<=4;bit*=2)
+                    if((i&bit)!=0)Line(body[i],body[i^bit],CameraColor,2);
+            }
+
+            float depth=Mathf.Clamp(Vector3.Distance(camera,eye),.15f,3.2f);
+            float hw=Mathf.Tan(.5f*_calibration.HorizontalFov*Mathf.Deg2Rad)*depth;
+            float hh=Mathf.Tan(.5f*_calibration.VerticalFov*Mathf.Deg2Rad)*depth;
+            Vector3 center=camera+forward*depth;
+            var corners=new[]{center-right*hw-up*hh,center+right*hw-up*hh,center+right*hw+up*hh,center-right*hw+up*hh};
+            for(int i=0;i<4;i++)
+            {
+                Line(camera,corners[i],FrustumColor,1.4f);
+                Line(corners[i],corners[(i+1)%4],FrustumColor,1.5f);
+            }
+            Line(camera,center,new Color(.95f,.76f,.32f,.85f),1.5f);
+
+            if(_mode==0)
+            {
+                for(int i=0;i<3;i++)Line(camera,camera+Axes[i]*AxisLength,AxisColors[i],_axis==i?4:2.6f);
+            }
+            else if(_mode==1)
+            {
+                // Three rings describe the physical camera's world-space rotation axes.
+                for(int axis=0;axis<3;axis++)
+                    for(int i=0;i<32;i++)
+                    {
+                        float a=i*2*Mathf.PI/32,b=(i+1)*2*Mathf.PI/32;
+                        var aa=Axes[(axis+1)%3];var bb=Axes[(axis+2)%3];
+                        Line(camera+(aa*Mathf.Cos(a)+bb*Mathf.Sin(a))*.12f,
+                            camera+(aa*Mathf.Cos(b)+bb*Mathf.Sin(b))*.12f,AxisColors[axis],_axis==axis?2.6f:1.25f);
+                    }
+            }
+        }
+
+        static float DistanceToSegment(Vector2 pos,Vector2 a,Vector2 b)
+        {
+            Vector2 ab=b-a;
+            float d=ab.sqrMagnitude;
+            if(d<1)return Vector2.Distance(pos,a);
+            return Vector2.Distance(pos,a+ab*Mathf.Clamp01(Vector2.Dot(pos-a,ab)/d));
+        }
+
+        int HitAxis(Vector2 pixel)
+        {
+            var camera=WorldPosition(EyeAnchor(),PlacementCm());
+            var rect=RenderedRect();
+            if(!Project(camera,rect,out var center)||Vector2.Distance(center,pixel)<12)return -1;
+            int closest=-1;float distance=14;
+            for(int i=0;i<3;i++)
+            {
+                if(!Project(camera+Axes[i]*AxisLength,rect,out var end)||Vector2.Distance(center,end)<10)continue;
+                float d=DistanceToSegment(pixel,center,end);
+                if(d<distance){distance=d;closest=i;}
+            }
+            return closest;
+        }
+
+        int HitRotationRing(Vector2 pixel)
+        {
+            var camera=WorldPosition(EyeAnchor(),PlacementCm());
+            var rect=RenderedRect();
+            int closest=-1;float distance=12;
+            for(int axis=0;axis<3;axis++)
+                for(int i=0;i<32;i++)
+                {
+                    float a=i*2*Mathf.PI/32,b=(i+1)*2*Mathf.PI/32;
+                    var aa=Axes[(axis+1)%3];var bb=Axes[(axis+2)%3];
+                    if(!Project(camera+(aa*Mathf.Cos(a)+bb*Mathf.Sin(a))*.12f,rect,out var start)||
+                        !Project(camera+(aa*Mathf.Cos(b)+bb*Mathf.Sin(b))*.12f,rect,out var end))continue;
+                    var tangent=end-start;
+                    if(tangent.sqrMagnitude<4)continue;
+                    float d=DistanceToSegment(pixel,start,end);
+                    if(d<distance)
+                    {
+                        distance=d;closest=axis;_rotationTangent=tangent.normalized;
+                        _rotationDegreesPerPixel=11.25f/tangent.magnitude;
+                    }
+                }
+            return closest;
+        }
+
+        Vector2 PointerLocal(Vector3 panelPosition)=>_overlay.WorldToLocal(new Vector2(panelPosition.x,panelPosition.y));
+
+        Vector3 MoveDelta(Vector2 pixels)
+        {
+            var point=WorldPosition(EyeAnchor(),PlacementCm());
+            var rect=RenderedRect();
+            if(_axis>=0&&Project(point,rect,out var a)&&Project(point+Axes[_axis]*AxisLength,rect,out var b))
+            {
+                var line=b-a;
+                if(line.sqrMagnitude>100)
+                    return Axes[_axis]*Vector2.Dot(pixels,line)/line.sqrMagnitude*(AxisLength*100f);
+            }
+            float depth=Mathf.Max(.15f,_viewCamera.WorldToViewportPoint(point).z);
+            float mPerPixel=2*Mathf.Tan(_viewCamera.fieldOfView*.5f*Mathf.Deg2Rad)*depth/Mathf.Max(1,rect.height);
+            var basis=_viewCamera.transform.rotation;
+            return basis*new Vector3(pixels.x,-pixels.y,0)*mPerPixel*100f;
+        }
+
+        void BindPointerEvents()
+        {
+            Element.RegisterCallback<PointerDownEvent>(e=>{
+                if(e.target!=Element||_pointer>=0||(e.button!=0&&e.button!=1&&e.button!=2))return;
+                _pointer=e.pointerId;_dragMode=e.button!=0?2:_mode;
+                _lastPointer=PointerLocal(e.position);
+                _axis=_dragMode==0?HitAxis(_lastPointer):_dragMode==1?HitRotationRing(_lastPointer):-1;
+                Element.CapturePointer(_pointer);
+                e.StopPropagation();Refresh();
+            });
+            Element.RegisterCallback<PointerMoveEvent>(e=>{
+                if(e.pointerId!=_pointer||!Element.HasPointerCapture(_pointer))return;
+                Vector2 next=PointerLocal(e.position),d=next-_lastPointer;_lastPointer=next;
+                if(_dragMode==0)
+                    _applyPlacement(PlacementCm()+MoveDelta(d),Angles());
+                else if(_dragMode==1)
+                {
+                    var angles=Angles();
+                    if(e.shiftKey)angles.z+=d.x*.5f;
+                    else if(_axis>=0)angles[_axis]+=Mathf.Clamp(Vector2.Dot(d,_rotationTangent)*_rotationDegreesPerPixel,-30,30);
+                    else{angles.x-=d.y*.5f;angles.y+=d.x*.5f;}
+                    _applyPlacement(PlacementCm(),angles);
+                }
+                else
+                {
+                    _viewYaw=Mathf.Repeat(_viewYaw+d.x*.35f+180,360)-180;
+                    _viewPitch=Mathf.Clamp(_viewPitch-d.y*.35f,-80,80);
+                }
+                Refresh();e.StopPropagation();
+            });
+            Element.RegisterCallback<PointerUpEvent>(e=>{
+                if(e.pointerId!=_pointer)return;
+                if(Element.HasPointerCapture(_pointer))Element.ReleasePointer(_pointer);
+                _pointer=-1;_axis=-1;Refresh();e.StopPropagation();
+            });
+            Element.RegisterCallback<PointerCaptureOutEvent>(_=>{_pointer=-1;_axis=-1;});
+            Element.RegisterCallback<WheelEvent>(e=>{
+                _viewDistance=Mathf.Clamp(_viewDistance*Mathf.Exp(e.delta.y*.07f),.45f,10f);
+                Refresh();e.StopPropagation();
+            });
+        }
+
+        public void Dispose()
+        {
+            if(_disposed)return;
+            SetActive(false);
+            _disposed=true;
+            Element.RemoveFromHierarchy();
+            if(_viewCamera)UnityEngine.Object.Destroy(_viewCamera.gameObject);
+            if(_viewTexture){_viewTexture.Release();UnityEngine.Object.Destroy(_viewTexture);}
+        }
+    }
+}

@@ -12,6 +12,7 @@ namespace Vurst
         public float Yaw { get; private set; }
         public float Roll { get; private set; }
         public bool Mirror { get; private set; }
+        public float SideOffsetCm { get; private set; }
         public float HeightOffsetCm { get; private set; }
         public float DistanceCm { get; private set; }=60;
         public float HorizontalFov { get; private set; }=70;
@@ -20,14 +21,15 @@ namespace Vurst
         SensingRotation _neutral;
         Vector2 _neutralGaze;
         bool _hasNeutralGaze;
-        public void SetPlacement(float heightOffsetCm,float distanceCm,float pitch,float yaw,float roll,float horizontalFov,float verticalFov,bool mirror)
+        public void SetPlacement(float heightOffsetCm,float distanceCm,float pitch,float yaw,float roll,float horizontalFov,float verticalFov,bool mirror,float sideOffsetCm=0)
         {
+            SideOffsetCm=Mathf.Clamp(Finite(sideOffsetCm),-150,150);
             HeightOffsetCm=Mathf.Clamp(Finite(heightOffsetCm),-100,100);
             DistanceCm=Mathf.Clamp(Finite(distanceCm),10,300);
             Pitch=Mathf.Clamp(Finite(pitch),-90,90);Yaw=Mathf.Clamp(Finite(yaw),-180,180);Roll=Mathf.Clamp(Finite(roll),-180,180);
             HorizontalFov=Mathf.Clamp(Finite(horizontalFov),10,170);VerticalFov=Mathf.Clamp(Finite(verticalFov),10,170);Mirror=mirror;
         }
-        public float SuggestedPitch => -Mathf.Atan2(HeightOffsetCm,DistanceCm)*Mathf.Rad2Deg;
+        public float SuggestedPitch => -Mathf.Atan2(HeightOffsetCm,Mathf.Sqrt(DistanceCm*DistanceCm+SideOffsetCm*SideOffsetCm))*Mathf.Rad2Deg;
         static float Finite(float value)=>float.IsNaN(value)||float.IsInfinity(value)?0:value;
         public bool CaptureNeutral(SensingFrame frame)
         {

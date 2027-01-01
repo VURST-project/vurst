@@ -1,0 +1,1 @@
+FreeGameUI assets - CC0 1.0 Universal. https://freegameui.net/license/  Selected: camera, microphone, user, eye, import, move, rotate, settings, panel_rect_simple_02, panel_rect_simple_05.

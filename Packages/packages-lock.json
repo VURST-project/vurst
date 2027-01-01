@@ -191,13 +191,13 @@
       "hash": "a22a65a1fdf1f65bba384b79c77970e561a79edf"
     },
     "com.vurst.service-camera": {
-      "version": "https://github.com/VURST-project/service-camera.git#f14371220729daed4474af0796d4bb4b398dc705",
+      "version": "https://github.com/VURST-project/service-camera.git#2e5251ea752787e045c3ba1a817d7ad578da1e91",
       "depth": 0,
       "source": "git",
       "dependencies": {
         "com.vurst.plugin-sdk": "0.1.0-preview.2"
       },
-      "hash": "f14371220729daed4474af0796d4bb4b398dc705"
+      "hash": "2e5251ea752787e045c3ba1a817d7ad578da1e91"
     },
     "jp.keijiro.klak.spout": {
       "version": "https://github.com/keijiro/KlakSpout.git?path=/Packages/jp.keijiro.klak.spout#2.0.6",

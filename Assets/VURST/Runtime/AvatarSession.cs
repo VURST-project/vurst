@@ -74,7 +74,7 @@ namespace Vurst
             if (_trackedHead) _trackedHead.localRotation=_neutralHead*Quaternion.Euler(0,0,pose.Roll);
         }
 
-        public void ApplyHands(SensingSample sample)
+        public void ApplyHands(SensingSample sample,float deltaTime=0)
         {
             if(!Avatar)return;
             if(_handRig==null)
@@ -82,7 +82,7 @@ namespace Vurst
                 if(sample==null)return;
                 _handRig=new HandRig(Avatar);
             }
-            _handRig.Apply(sample);
+            _handRig.Apply(sample,deltaTime);
         }
 
         void OnDestroy() { _disposed = true; }

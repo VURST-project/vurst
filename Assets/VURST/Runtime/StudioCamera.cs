@@ -13,6 +13,13 @@ namespace Vurst
         public float Distance { get; set; } = 3.35f;
         public float Height { get; set; } = .92f;
         public UnityEngine.Camera Camera => _camera;
+        public void SetOutputResolution(int width,int height)
+        {
+            var target=_camera.targetTexture;
+            if(!target||width<=0||height<=0)return;
+            if(target.width==width&&target.height==height)return;
+            target.Release();target.width=width;target.height=height;target.Create();
+        }
         public void SetBackground(bool transparent, Color color)
         {
             _camera.clearFlags = CameraClearFlags.SolidColor;

@@ -31,7 +31,21 @@ namespace Vurst
         Image _cameraDebugImage;
         CameraDebugPreview _cameraDebug;
         double _captureStarted;
-        double _nextCaptureRead, _nextSensingSubmit;
+        double _nextSensingSubmit,_metricStart;
+        int _renderFrames,_capturedFrames;
+        long _lastCaptured=-1,_lastResultIndex;
+        double _captureCost;
+        int _sensingEdge=640,_sensingRate=30;
+        FacePose _smoothedFace;
+        Label _performance;
+        DropdownField _cameraResolution,_cameraRate,_sensingResolution,_outputResolution;
+        static readonly int[] CameraWidths={320,640,1280,1920};
+        static readonly int[] CameraHeights={240,480,720,1080};
+        static readonly int[] CameraRates={15,30,60};
+        static readonly int[] SensingEdges={320,480,640,1280,0};
+        static readonly int[] SensingRates={10,15,30,60};
+        static readonly int[] OutputWidths={960,1280,1920,2560};
+        static readonly int[] OutputHeights={540,720,1080,1440};
         SensingSession _sensing;
         Toggle _trackingToggle;
         Label _trackingStatus;
@@ -42,6 +56,10 @@ namespace Vurst
 
         void OnEnable()
         {
+            Application.runInBackground=true;
+            QualitySettings.vSyncCount=0;
+            Application.targetFrameRate=60;
+            _metricStart=Time.realtimeSinceStartupAsDouble;
             var root = GetComponent<UIDocument>().rootVisualElement;
             root.Clear();
             if (_style) root.styleSheets.Add(_style);
@@ -64,6 +82,13 @@ namespace Vurst
                 catch(System.Exception error){SetStatus("File dialog failed: "+error.Message+"; paste the VRM path directly.");}
             }) { text = "Browse…" });
             _load = new Button(Load) { text = "Load avatar" }; side.Add(_load);
+            side.Add(LeftLabel("Output"));
+            _outputResolution=Choice(side,"Resolution",new[]{"960 x 540","1280 x 720","1920 x 1080","2560 x 1440"},2);
+            _outputResolution.RegisterValueChangedCallback(_=>{
+                if(!_sender.enabled)_camera.SetOutputResolution(OutputWidths[_outputResolution.index],OutputHeights[_outputResolution.index]);
+            });
+            var outputRate=Choice(side,"Render FPS",new[]{"30","60","120"},1);
+            outputRate.RegisterValueChangedCallback(_=>Application.targetFrameRate=new[]{30,60,120}[outputRate.index]);
             side.Add(LeftLabel("Camera"));
             AddSlider(side, "Yaw", -180, 180, 180, v => _camera.Yaw = v);
             AddSlider(side, "Pitch", -45, 45, 0, v => _camera.Pitch = v);
@@ -79,6 +104,8 @@ namespace Vurst
             side.Add(LeftLabel("Tracking"));
 
             _capture = new CameraSession();
+            _cameraResolution=Choice(side,"Input size",new[]{"320 x 240","640 x 480","1280 x 720","1920 x 1080"},1);
+            _cameraRate=Choice(side,"Input FPS",new[]{"15","30","60"},1);
             _deviceChoice = new DropdownField("Webcam", new System.Collections.Generic.List<string>{"Refresh to list"}, 0);
             side.Add(_deviceChoice);
             var refresh = new Button(RefreshCameras) { text = "Refresh cameras" }; side.Add(refresh);
@@ -90,32 +117,44 @@ namespace Vurst
                 {
                     try
                     {
+                        if(_devices!=null&&_deviceChoice.index>=0&&_deviceChoice.index<_devices.Count)
+                        {
+                            _capture.Dispose();
+                            _capture=new CameraSession(CameraWidths[_cameraResolution.index],CameraHeights[_cameraResolution.index],CameraRates[_cameraRate.index]);
+                            _lastCaptured=-1;
+                        }
                         if (_devices == null || _deviceChoice.index < 0 || _deviceChoice.index >= _devices.Count ||
                             !_capture.TryStart(_devices[_deviceChoice.index].Id))
                         { _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "Select an available camera."; }
-                        else { _cameraStatus.text = "Waiting for local frames…"; _nextCaptureRead = 0; _captureStarted=Time.realtimeSinceStartupAsDouble; }
+                        else { _cameraStatus.text = "Waiting for local frames…"; _captureStarted=Time.realtimeSinceStartupAsDouble; }
                     }
                     catch (System.Exception e) { _capture.Stop(); _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "Camera start failed: " + e.Message; }
                 }
                 _deviceChoice.SetEnabled(!_capture.Active); refresh.SetEnabled(!_capture.Active);
+                _cameraResolution.SetEnabled(!_capture.Active);_cameraRate.SetEnabled(!_capture.Active);
             });
             _cameraDebug=new CameraDebugPreview();
             _cameraDebugToggle=new Toggle("Show input preview (local only)") { name="camera-debug-toggle" };
             side.Add(_cameraDebugToggle);
             _models=System.IO.Path.Combine(Application.streamingAssetsPath,"Models");
-            _sensing=new SensingSession(()=>SensingProvider.Create(_models));
+            _sensingResolution=Choice(side,"Tracking size",new[]{"320 max","480 max","640 max","1280 max","Native"},2);
+            var sensingRate=Choice(side,"Tracking FPS",new[]{"10","15","30","60"},2);
+            sensingRate.RegisterValueChangedCallback(_=>{_sensingRate=SensingRates[sensingRate.index];_nextSensingSubmit=0;});
+            _sensing=new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge));
             _trackingToggle=new Toggle("Enable face / hand tracking") { name="tracking-toggle" }; side.Add(_trackingToggle);
             _trackingStatus=new Label(SensingProvider.IsAvailable(_models)?"Tracking off":"Optional Sensing package / models not installed") { name="tracking-status" };side.Add(_trackingStatus);
             _trackingToggle.RegisterValueChangedCallback(evt=>{
-                if(!evt.newValue){_sensing.Stop();_trackingStatus.text="Tracking off";return;}
+                if(!evt.newValue){_sensing.Stop();_trackingStatus.text="Tracking off";_sensingResolution.SetEnabled(true);return;}
+                _sensingEdge=SensingEdges[_sensingResolution.index];
                 if(!_capture.Active||!SensingProvider.IsAvailable(_models)||!_sensing.TryStart()){
                     _trackingToggle.SetValueWithoutNotify(false);
                     _trackingStatus.text=!SensingProvider.IsAvailable(_models)?"Install optional Sensing package and models first.":!_capture.Active?"Enable webcam input first.":"Tracking is still stopping.";
                     return;
                 }
-                _nextSensingSubmit=0;
+                _nextSensingSubmit=0;_lastResultIndex=0;_sensingResolution.SetEnabled(false);
                 _trackingStatus.text=_sensing.Status;
             });
+            _performance=new Label("Render / capture / inference FPS");_performance.style.whiteSpace=WhiteSpace.Normal;side.Add(_performance);
             var mic = new Toggle("Microphone lip sync"); side.Add(mic);
             mic.RegisterValueChangedCallback(evt => {
                 if (!evt.newValue) _mic.StopCapture();
@@ -132,6 +171,7 @@ namespace Vurst
                     output.SetValueWithoutNotify(false); SetStatus("Spout requires Direct3D on Windows."); return;
                 }
                 _sender.enabled = evt.newValue;
+                _outputResolution.SetEnabled(!evt.newValue);
                 SetStatus(evt.newValue ? "Spout sender enabled: VURST (receiver not verified)" : "Spout disabled.");
             });
             var preview = new VisualElement(); preview.AddToClassList("preview"); body.Add(preview);
@@ -149,6 +189,11 @@ namespace Vurst
             });
             _status = new Label("Choose a local VRM file. Webcam, tracking, microphone and Spout are off.") { name = "status" };
             root.Add(_status);
+        }
+        DropdownField Choice(VisualElement parent,string label,string[] values,int index)
+        {
+            var field=new DropdownField(label,new System.Collections.Generic.List<string>(values),index);
+            parent.Add(field);return field;
         }
         void AddSlider(VisualElement parent,string name,float min,float max,float val,System.Action<float> set)
         {
@@ -193,54 +238,77 @@ namespace Vurst
         }
         void Update()
         {
-            if (_capture != null && _capture.Active && Time.realtimeSinceStartupAsDouble >= _nextCaptureRead)
+            double now=Time.realtimeSinceStartupAsDouble;
+            _renderFrames++;
+            if(_capture!=null&&_capture.Active)
             {
-                _nextCaptureRead = Time.realtimeSinceStartupAsDouble + 1.0 / 15;
                 try
                 {
+                    long prev=_capture.LatestFrame?.Sequence??-1;
+                    var tick=System.Diagnostics.Stopwatch.StartNew();
                     _capture.Tick();
-                    var frame = _capture.LatestFrame;
-                    if(frame!=null)
+                    var frame=_capture.LatestFrame;
+                    if(frame!=null&&frame.Sequence!=prev)
                     {
-                        double age=Time.realtimeSinceStartupAsDouble-frame.TimestampSeconds;
-                        _cameraStatus.text=age>1?$"No fresh frame ({age:F1}s). Check device.":$"Local {frame.Width} x {frame.Height} / frame {frame.Sequence}";
+                        _capturedFrames++;_captureCost+=tick.Elapsed.TotalMilliseconds;_lastCaptured=frame.Sequence;
                         if(_cameraDebugToggle.value)
                         {
-                            if(age>1){_cameraDebugImage.image=null;_cameraDebug.Clear();_cameraDebugStatus.text="No fresh frame.";}
-                            else
-                            {
-                                _cameraDebug.UpdateFrame(frame);_cameraDebugImage.image=_cameraDebug.Texture;
-                                _cameraDebugStatus.text=$"{frame.Width} x {frame.Height} / rotation {frame.RotationDegrees} / flipped {frame.VerticallyMirrored} / #{frame.Sequence}";
-                            }
+                            _cameraDebug.UpdateFrame(frame);_cameraDebugImage.image=_cameraDebug.Texture;
                         }
                     }
-                    else if(Time.realtimeSinceStartupAsDouble-_captureStarted>2)
-                        _cameraStatus.text="No frames yet. Check device and other camera apps.";
+                    if(frame!=null)
+                    {
+                        double age=now-frame.TimestampSeconds;
+                        if(age>1){_cameraStatus.text=$"No fresh frame ({age:F1}s). Check device.";_cameraDebugImage.image=null;_cameraDebug.Clear();}
+                        else if(now-_metricStart>=.5)
+                        {
+                            _cameraStatus.text=$"Local {frame.Width} x {frame.Height} / frame {frame.Sequence}";
+                        }
+                        if(_cameraDebugToggle.value&&now-_metricStart>=.5)
+                            _cameraDebugStatus.text=age>1?"No fresh frame.":$"{frame.Width} x {frame.Height} / rotation {frame.RotationDegrees} / flipped {frame.VerticallyMirrored} / #{frame.Sequence}";
+                    }
+                    else if(now-_captureStarted>2)_cameraStatus.text="No frames yet. Check device and other camera apps.";
                 }
-                catch (System.Exception e)
-                {
-                    _captureToggle.value = false; _cameraStatus.text = "Camera frame failed: " + e.Message;
-                }
+                catch(System.Exception e){_captureToggle.value=false;_cameraStatus.text="Camera frame failed: "+e.Message;}
             }
             bool trackingActive=_sensing!=null&&_sensing.Active;
             if(_sensing!=null&&_trackingToggle.value)
             {
-                _trackingStatus.text=_sensing.Status;
-                if(!trackingActive)_trackingToggle.SetValueWithoutNotify(false);
-                else if(Time.realtimeSinceStartupAsDouble>=_nextSensingSubmit)
+                if(!trackingActive)
                 {
-                    _nextSensingSubmit=Time.realtimeSinceStartupAsDouble+.1;
+                    _trackingStatus.text=_sensing.Status;_trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);
+                }
+                else if(now>=_nextSensingSubmit)
+                {
+                    _nextSensingSubmit=now+1.0/_sensingRate;
                     _sensing.Submit(_capture.LatestFrame);
                 }
             }
+            var sample=_sensing?.Latest;
             if(trackingActive||_trackingWasActive)
             {
-                var sample=_sensing.Latest;
-                if(!trackingActive||sample==null||Time.realtimeSinceStartupAsDouble-sample.Frame.TimestampSeconds>.75)sample=null;
-                _avatar.ApplyFace(FacePose.From(sample),_mic.Active);
-                _avatar.ApplyHands(sample);
+                if(!trackingActive||sample==null||now-sample.Frame.TimestampSeconds>.75)sample=null;
+                var target=FacePose.From(sample);
+                float t=sample==null?1:1-Mathf.Exp(-25*Time.unscaledDeltaTime);
+                _smoothedFace=new FacePose(Mathf.Lerp(_smoothedFace.Jaw,target.Jaw,t),
+                    Mathf.Lerp(_smoothedFace.BlinkLeft,target.BlinkLeft,t),Mathf.Lerp(_smoothedFace.BlinkRight,target.BlinkRight,t),
+                    Mathf.Lerp(_smoothedFace.Roll,target.Roll,t));
+                _avatar.ApplyFace(_smoothedFace,_mic.Active);
+                _avatar.ApplyHands(sample,Time.unscaledDeltaTime);
             }
             _trackingWasActive=trackingActive;
+            double interval=now-_metricStart;
+            if(interval>=.5)
+            {
+                var latest=_sensing?.Latest;
+                long index=latest?.ResultIndex??0;
+                long count=System.Math.Max(0,index-_lastResultIndex);
+                double captureMs=_capturedFrames>0?_captureCost/_capturedFrames:0;
+                string detail=latest==null?"":$" | {latest.InferenceMilliseconds:F1}ms inference / {System.Math.Max(0,(now-latest.Frame.TimestampSeconds)*1000):F0}ms age";
+                _performance.text=$"Render {_renderFrames/interval:F0} | Capture {_capturedFrames/interval:F0} | Tracking {count/interval:F0} FPS\nCapture {captureMs:F1}ms"+detail;
+                if(trackingActive)_trackingStatus.text=_sensing.Status;
+                _metricStart=now;_renderFrames=0;_capturedFrames=0;_captureCost=0;_lastResultIndex=index;
+            }
             if (_mic.Active || (_micWasActive&&!trackingActive)) _avatar.SetMouth(_mic.Weight);
             _micWasActive = _mic.Active;
             if (_meter != null) _meter.text = $"Mouth {Mathf.RoundToInt(_mic.Weight * 100)}%";

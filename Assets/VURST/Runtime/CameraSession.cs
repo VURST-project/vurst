@@ -11,6 +11,7 @@ namespace Vurst
         readonly ICameraService _service;
         public CameraFrame LatestFrame { get; private set; }
         public bool Active => _service.IsRunning;
+        public CameraSession(int width,int height,int fps):this(new CameraService(new WebCamTextureDriver(width,height,fps))) {}
         public CameraSession(ICameraService service = null)
         {
             _service = service ?? new CameraService(new WebCamTextureDriver());

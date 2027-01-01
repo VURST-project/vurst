@@ -6,7 +6,9 @@
     "UniGLTF.Utils",
     "Klak.Spout.Runtime",
     "Unity.RenderPipelines.Universal.Runtime",
-    "Unity.RenderPipelines.Core.Runtime"
+    "Unity.RenderPipelines.Core.Runtime",
+    "Vurst.PluginSdk",
+    "Vurst.Audio"
   ],
   "autoReferenced": true
 }

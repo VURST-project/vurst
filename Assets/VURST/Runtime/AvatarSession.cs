@@ -76,6 +76,32 @@ namespace Vurst
             }
             return false;
         }
+        internal bool TryFaceAnchors(out Transform head,out Vector3[] points,out Vector3[] deltas,out bool morph)
+        {
+            head=null;points=deltas=null;morph=false;
+            if(!Avatar||!Avatar.TryGetBoneTransform(HumanBodyBones.Head,out head)||!head||
+                !Avatar.TryGetBoneTransform(HumanBodyBones.LeftEye,out var left)||!left||
+                !Avatar.TryGetBoneTransform(HumanBodyBones.RightEye,out var right)||!right)return false;
+            Vector3 center=(left.position+right.position)*.5f,eyeLine=left.position-right.position;
+            float gap=eyeLine.magnitude;if(gap<.001f||gap>1)return false;
+            var lateral=eyeLine/gap;var up=Vector3.ProjectOnPlane(Avatar.transform.up,lateral).normalized;
+            if(up.sqrMagnitude<.9f)return false;
+            points=new Vector3[FaceCorrespondence.Count];deltas=new Vector3[FaceCorrespondence.Count];
+            points[FaceCorrespondence.LeftEye]=head.InverseTransformPoint(left.position);
+            points[FaceCorrespondence.RightEye]=head.InverseTransformPoint(right.position);
+            points[FaceCorrespondence.LeftMouth]=head.InverseTransformPoint(center+gap*(lateral*.36f-up*.68f));
+            points[FaceCorrespondence.RightMouth]=head.InverseTransformPoint(center+gap*(-lateral*.36f-up*.68f));
+            bool l=false,r=false;
+            if(_smileRig!=null){
+                l=_smileRig.TryEstimateCorner(head,center,lateral,up,gap,true,out var lp,out var ld);
+                r=_smileRig.TryEstimateCorner(head,center,lateral,up,gap,false,out var rp,out var rd);
+                if(l){points[FaceCorrespondence.LeftMouth]=lp;deltas[FaceCorrespondence.LeftMouth]=ld;}
+                if(r){points[FaceCorrespondence.RightMouth]=rp;deltas[FaceCorrespondence.RightMouth]=rd;}
+            }
+            morph=l&&r;
+            return AvatarFaceProfile.Valid(points);
+        }
+
         internal string[] SmileShapeOptions=>_smileRig?.Options()??Array.Empty<string>();
         internal void SetSmileShape(string selected)
         {

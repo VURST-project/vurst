@@ -31,6 +31,11 @@ namespace Vurst
             if (cameraToggle == null || cameraToggle.value ||
                 FindFirstObjectByType<StudioUI>().LatestCameraFrame != null)
             { Fail("Camera input must remain off until explicitly enabled."); yield break; }
+            var firstDevices=new[]{new CameraDevice("a","A"),new CameraDevice("b","B")};
+            var reordered=new[]{new CameraDevice("b","B"),new CameraDevice("a","A")};
+            if(CameraDeviceSelection.SameList(firstDevices,reordered)||!CameraDeviceSelection.SameList(firstDevices,firstDevices)||
+               CameraDeviceSelection.PreferredIndex(reordered,"a")!=1||CameraDeviceSelection.PreferredIndex(new CameraDevice[0],"a")!=-1)
+            {Fail("Camera device refresh selection failed.");yield break;}
             if(!VrmFilePicker.ValidateLayout()){Fail("Native file picker layout is invalid.");yield break;}
             var debugToggle=ui.rootVisualElement.Q<Toggle>("camera-debug-toggle");
             if(debugToggle==null||debugToggle.value){Fail("Camera debug must be off by default.");yield break;}

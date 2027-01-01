@@ -46,6 +46,8 @@ namespace Vurst
             if(badge.ClassListContains("live")||caption.text!="Camera OFF"||badge.enabledSelf)
             {Fail("Off capture indicator failed.");yield break;}
             Debug.Log("VURST_HEADER_INSPECTOR_PASS: collapse and live indicator states");
+            if(!ValidateCameraRestart(studio,root)){Fail("Camera header restart state did not recover.");yield break;}
+            Debug.Log("VURST_CAMERA_RESTART_PASS: header ON/OFF/ON, queued cancellation and stop fence");
             if(!SensingShutdownValidation.ValidateSynthetic()){Fail("Nonblocking sensing shutdown fence failed.");yield break;}
             Debug.Log("VURST_SENSING_SHUTDOWN_PASS: nonblocking stop, stale result rejected, native close fence");
 
@@ -320,6 +322,63 @@ namespace Vurst
             Debug.Log("VURST_SMOKE_PASS: UI, defaults, tracking contract, transparent and solid pixels");
             Application.Quit(0);
         }
+        sealed class CameraLifecycleState
+        {
+            internal bool Busy;
+            internal int Starts;
+        }
+        sealed class CameraLifecycleDriver : Vurst.Camera.ICameraDriver,Vurst.Camera.ICameraStatusProvider
+        {
+            readonly CameraLifecycleState _state;
+            public CameraLifecycleDriver(CameraLifecycleState state)=>_state=state;
+            public bool IsRunning{get;private set;}
+            public bool IsStopping=>!IsRunning&&_state.Busy;
+            public string CameraStatus=>IsRunning?"Active":IsStopping?"Stopping":"Off";
+            public System.Collections.Generic.IReadOnlyList<CameraDevice> ListDevices()=>new[]{new CameraDevice("synthetic","Synthetic Camera")};
+            public bool TryStart(string id)
+            {
+                if(_state.Busy||id!="synthetic")return false;
+                _state.Starts++;IsRunning=true;return true;
+            }
+            public bool TryReadFrame(out CameraFrame frame){frame=null;return false;}
+            public void Stop(){if(IsRunning){IsRunning=false;_state.Busy=true;}}
+            public void Dispose()=>Stop();
+        }
+        static bool ValidateCameraRestart(StudioUI studio,VisualElement root)
+        {
+            var state=new CameraLifecycleState();
+            CameraSession Make(int w,int h,int f)=>new CameraSession(new Vurst.Camera.CameraService(new CameraLifecycleDriver(state)));
+            var toggle=root.Q<Toggle>("camera-input-toggle");
+            var header=root.Q<Button>("header-camera-toggle");
+            studio.InstallTestCamera(Make(640,480,30),Make);
+            try
+            {
+                studio.ToggleCameraFromHeader();
+                if(state.Starts!=1||!toggle.value||!header.ClassListContains("live"))return false;
+                studio.ToggleCameraFromHeader();
+                if(!state.Busy||toggle.value||!header.enabledSelf)return false;
+                studio.ToggleCameraFromHeader();
+                studio.PollCameraRestart();
+                if(!toggle.value||state.Starts!=1||header.ClassListContains("live"))return false;
+                // Cancel the pending restart while the previous camera still owns the device.
+                studio.ToggleCameraFromHeader();state.Busy=false;studio.PollCameraRestart();
+                if(toggle.value||state.Starts!=1)return false;
+                studio.ToggleCameraFromHeader();
+                if(state.Starts!=2||!header.ClassListContains("live"))return false;
+                studio.ToggleCameraFromHeader();studio.ToggleCameraFromHeader();
+                if(!toggle.value||state.Starts!=2)return false;
+                state.Busy=false;studio.PollCameraRestart();
+                if(state.Starts!=3||!header.ClassListContains("live"))return false;
+                studio.ToggleCameraFromHeader();state.Busy=false;studio.PollCameraRestart();
+                return !toggle.value&&!header.ClassListContains("live");
+            }
+            finally
+            {
+                state.Busy=false;
+                studio.InstallTestCamera(new CameraSession(),(w,h,f)=>new CameraSession(w,h,f));
+            }
+        }
+
         static bool ValidateSettings(StudioUI studio,SpoutSender sender,MicrophoneLipSync mic)
         {
             var baseline=studio.SnapshotSettings();

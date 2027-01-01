@@ -875,6 +875,15 @@ namespace Vurst
                 else _cameraStartQueued=false;
             }
         }
+        internal bool TestCameraHasFrame=>_capture?.LatestFrame!=null;
+        internal bool TestCameraIsStopping=>_capture?.IsStopping??false;
+        internal bool TestCameraNative=>_capture?.ProviderName=="Media Foundation";
+        internal bool SelectHardwareTestCamera(string id)
+        {
+            if(_devices==null)return false;
+            for(int i=0;i<_devices.Count;i++)if(_devices[i].Id==id){_deviceChoice.index=i;return true;}
+            return false;
+        }
         internal void InstallTestCamera(CameraSession session,System.Func<int,int,int,CameraSession> factory)
         {
             _capture.Dispose();_capture=session;_cameraSessionFactory=factory;

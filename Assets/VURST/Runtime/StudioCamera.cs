@@ -25,7 +25,24 @@ namespace Vurst
         public void SetPosition(Vector3 value){if(!float.IsFinite(value.x)||!float.IsFinite(value.y)||!float.IsFinite(value.z))return;var focus=value-Rotation*Vector3.back*Distance;FocusX=focus.x;Height=focus.y;FocusZ=focus.z;}
         public void Orbit(Vector2 delta){Yaw=Mathf.Repeat(Yaw+delta.x*.35f+180,360)-180;Pitch=Mathf.Clamp(Pitch-delta.y*.35f,-89,89);}
         public void Pan(Vector2 delta){var d=Rotation*new Vector3(-delta.x,delta.y,0)*Distance*.0018f;FocusX+=d.x;FocusZ+=d.z;Height+=d.y;}
+        public void Pan(Vector2 delta,float height)
+        {
+            float meters=2*Distance*Mathf.Tan(Fov*.5f*Mathf.Deg2Rad)/Mathf.Max(1,height);
+            Translate(Rotation*new Vector3(-delta.x,delta.y,0)*meters);
+        }
         public void Zoom(float value){Distance=Mathf.Clamp(Distance*Mathf.Exp(value),.45f,12f);}
+        public void Look(Vector2 delta)
+        {
+            var position=Position;float yaw=Yaw,pitch=Pitch;
+            SceneFlythrough.Look(ref yaw,ref pitch,delta);Yaw=yaw;Pitch=pitch;
+            SetPosition(position);
+        }
+        public void Translate(Vector3 delta)=>SetPosition(Position+delta);
+        public void Frame(Bounds bounds,float aspect)
+        {
+            FocusX=bounds.center.x;Height=bounds.center.y;FocusZ=bounds.center.z;
+            Distance=Mathf.Clamp(SceneFlythrough.FrameDistance(bounds.extents.magnitude,Fov,aspect),.45f,12f);
+        }
 
         public void SetOutputResolution(int width,int height)
         {

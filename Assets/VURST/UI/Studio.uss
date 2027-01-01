@@ -1,0 +1,10 @@
+.studio { flex-grow: 1; background-color: #171a20; color: #e4e7ed; font-size: 14px; }
+.header { height: 52px; flex-direction: row; align-items: center; padding-left: 18px; border-bottom-width: 1px; border-bottom-color: #343942; }
+#brand { font-size: 22px; -unity-font-style: bold; margin-right: 24px; color: #f6ae74; }
+.body { flex-grow: 1; flex-direction: row; min-height: 0; }
+.sidebar { width: 320px; background-color: #22262d; padding: 12px; border-right-width: 1px; border-right-color: #343942; }
+#section { font-size: 15px; -unity-font-style: bold; margin-top: 14px; margin-bottom: 6px; color: #f6ae74; }
+.row { flex-direction: row; }
+.preview { flex-grow: 1; min-width: 0; background-color: #30343c; padding: 16px; }
+.frame { flex-grow: 1; min-height: 0; }
+#status { min-height: 32px; padding: 8px; border-top-width: 1px; border-top-color: #343942; white-space: normal; }

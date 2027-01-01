@@ -1,0 +1,12 @@
+{
+  "name": "Vurst.Runtime",
+  "references": [
+    "VRM10",
+    "UniGLTF",
+    "UniGLTF.Utils",
+    "Klak.Spout.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "Unity.RenderPipelines.Core.Runtime"
+  ],
+  "autoReferenced": true
+}

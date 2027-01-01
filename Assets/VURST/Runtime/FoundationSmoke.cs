@@ -238,14 +238,21 @@ namespace Vurst
             rig.Pan(new Vector2(140,100));Key(KeyCode.F);
             if(Vector3.Distance(rig.Focus,new Vector3(0,.92f,0))>.001f)
             {Fail("Scene F did not frame the avatar reference.");yield break;}
-            var handTool=keyTarget.Q<Button>("scene-hand");var frameTool=keyTarget.Q<Button>("scene-frame");
+            var frameTool=keyTarget.Q<Button>("scene-frame");var resetTool=keyTarget.Q<Button>("scene-reset");
             bool CompactTool(Button button,string key)
             {
                 return button!=null&&button.Q("scene-tool-icon")!=null&&button.Q<Label>("scene-tool-key")?.text==key&&
                     !string.IsNullOrEmpty(button.tooltip)&&button.worldBound.width>=28&&button.worldBound.width<=38;
             }
-            if(!CompactTool(handTool,"Q")||!CompactTool(frameTool,"F"))
-            {Fail("Scene hand/frame icon or shortcut badge missing.");yield break;}
+            if(!CompactTool(frameTool,"F")||!CompactTool(resetTool,null)||
+                keyTarget.Q("scene-tool-bar").Query<Button>().ToList().Count!=2)
+            {Fail("Scene toolbar must contain only focus and reset.");yield break;}
+            rig.Pan(new Vector2(80,30));
+            resetTool.Focus();yield return null;
+            using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=resetTool;resetTool.SendEvent(submit);}
+            if(Vector3.Distance(rig.Focus,anchor)>.001f||Mathf.Abs(rig.Distance-3.35f)>.001f)
+            {Fail("Scene reset button did not restore the default view.");yield break;}
+            keyTarget.Focus();yield return null;
             // Exercise right and Alt-left drags in both projections using UI events.
             void OrbitDrag(VisualElement view,int button,bool alt=false)
             {
@@ -259,6 +266,20 @@ namespace Vurst
                 var up=new Event{type=EventType.MouseUp,button=button,mousePosition=end,modifiers=modifiers};
                 using(var pointerEvent=PointerUpEvent.GetPooled(up)){pointerEvent.target=view;view.SendEvent(pointerEvent);}
             }
+            Key(KeyCode.Q);Key(KeyCode.E);Key(KeyCode.W);
+            foreach(int button in new[]{0,2})
+            {
+                var beforeRotation=rig.Rotation;var beforePosition=rig.Position;
+                OrbitDrag(keyTarget,button);
+                if(Quaternion.Angle(beforeRotation,rig.Rotation)>.001f||
+                    Vector3.Distance(beforePosition,rig.Position)<.01f||!studio.UndoEdit())
+                {Fail("Scene direct pan after obsolete shortcuts failed.");yield break;}
+            }
+            var beforeZoom=rig.Distance;var beforeZoomRotation=rig.Rotation;
+            OrbitDrag(keyTarget,1,true);
+            if(Mathf.Abs(rig.Distance-beforeZoom)<.01f||Quaternion.Angle(beforeZoomRotation,rig.Rotation)>.001f||!studio.UndoEdit())
+            {Fail("Scene Alt-right zoom failed.");yield break;}
+            Debug.Log("VURST_SCENE_TOOLBAR_PASS: focus and reset only, direct pan/zoom without modes");
             foreach(bool ortho in new[]{false,true})
             {
                 rig.Orthographic=ortho;
@@ -378,7 +399,7 @@ namespace Vurst
                 yield return null;
             }
             studio.SelectTab(2);
-            Debug.Log("VURST_SCENE_NAVIGATION_PASS: target-centered orbit, Q/F, axis snap, projection, independent calibration");
+            Debug.Log("VURST_SCENE_NAVIGATION_PASS: target-centered orbit, calibration Q/W/E and F, axis snap, projection, independent calibration");
 
             var knownCamera=new Vector3(.1f,1.6f,.7f);
             var knownRotation=Quaternion.Euler(-9,180,0);

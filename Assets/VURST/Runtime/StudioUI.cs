@@ -36,7 +36,6 @@ namespace Vurst
         readonly System.Collections.Generic.List<EditState> _undo=new(),_redo=new();
         EditState? _editStart;
         bool _applyingEdit;
-        System.Action<int> _setVirtualGizmoMode;
         System.Action _cancelVirtualNavigation;
         UnityEngine.Object _orbitBoundsAvatar;
         Bounds _orbitBounds=new Bounds(new Vector3(0,.92f,0),new Vector3(1,1.8f,.6f));
@@ -103,9 +102,7 @@ namespace Vurst
             }
             if(_activeTab!=3&&_virtualViewport!=null&&_virtualViewport.style.display.value!=DisplayStyle.None){
                 if(e.keyCode==KeyCode.F){FrameAvatar();e.StopPropagation();}
-                else if(e.keyCode==KeyCode.Q||e.keyCode==KeyCode.W||e.keyCode==KeyCode.E){
-                    _setVirtualGizmoMode?.Invoke(e.keyCode==KeyCode.E?0:1);e.StopPropagation();
-                }
+
             }
         }
         FloatField[] _virtualPosition,_virtualRotation;
@@ -113,7 +110,6 @@ namespace Vurst
         Slider _fov;
         SceneOrientationGizmo _orientation;
         bool _syncingCamera;
-        int _gizmoMode;
         Toggle _headChannel,_gazeChannel,_blinkChannel,_handChannel;
         float _smoothing=25;
         PhysicalCameraViewport _physicalViewport;
@@ -368,17 +364,10 @@ namespace Vurst
         void BindGizmo(VisualElement viewport)
         {
             var tools=SceneNavigationButton.Toolbar(viewport);
-            var modes=new System.Collections.Generic.List<Button>();
-            void Mode(int mode){_gizmoMode=mode;for(int i=0;i<modes.Count;i++)modes[i].EnableInClassList("selected",i==mode);}
-            var rotate=SceneNavigationButton.Create(SceneNavigationButton.Tool.Orbit,"視点の周回","E",()=>Mode(0));rotate.name="scene-rotate";
-            var hand=SceneNavigationButton.Create(SceneNavigationButton.Tool.Hand,"手のひら：視点の平行移動","Q",()=>Mode(1));hand.name="scene-hand";
-            var zoom=SceneNavigationButton.Create(SceneNavigationButton.Tool.Zoom,"ズーム",null,()=>Mode(2));zoom.name="scene-zoom";
-            modes.Add(rotate);modes.Add(hand);modes.Add(zoom);
-            tools.Add(hand);tools.Add(rotate);tools.Add(zoom);SceneNavigationButton.Separator(tools);
             var frame=SceneNavigationButton.Create(SceneNavigationButton.Tool.Frame,"アバターにフォーカス","F",FrameAvatar);frame.name="scene-frame";tools.Add(frame);
             var reset=SceneNavigationButton.Create(SceneNavigationButton.Tool.Reset,"仮想カメラをリセット",null,()=>Edit(()=>{_camera.ResetPose();SyncCameraFields();}));
             reset.name="scene-reset";tools.Add(reset);
-            _setVirtualGizmoMode=Mode;Mode(1);viewport.Add(tools);viewport.focusable=true;
+            viewport.Add(tools);viewport.focusable=true;
             _orientation=new SceneOrientationGizmo(()=>_camera.Rotation,
                 angles=>Edit(()=>{_camera.SetOrbitAngles(angles.x,angles.y,0,AvatarOrbitBounds().center);SyncCameraFields();}),
                 ()=>_camera.Orthographic,()=>Edit(()=>{_camera.Orthographic=!_camera.Orthographic;SyncCameraFields();}));
@@ -396,7 +385,7 @@ namespace Vurst
                 if(e.target!=viewport&&e.target is not Image)return;
                 if(e.button!=0&&e.button!=1&&e.button!=2)return;
                 if(pointer>=0)return;
-                mode=e.button==2?1:e.altKey&&e.button==1?2:e.altKey?0:e.button==1?0:_gizmoMode;
+                mode=e.button==2?1:e.altKey&&e.button==1?2:e.altKey?0:e.button==1?0:1;
                 pointer=e.pointerId;last=e.position;orbitAnchor=AvatarOrbitBounds().center;viewport.Focus();BeginEdit();viewport.CapturePointer(pointer);e.StopPropagation();
             });
             viewport.RegisterCallback<PointerMoveEvent>(e=>{

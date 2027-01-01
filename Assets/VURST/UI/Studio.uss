@@ -1,6 +1,8 @@
 .studio { flex-grow: 1; background-color: #15171b; color: #f2f0eb; font-size: 14px; }
 .header { height: 39px; flex-direction: row; align-items: center; padding-left: 12px; padding-right: 8px; background-color: #20242a; border-bottom-width: 1px; border-bottom-color: #333944; }
 #brand { font-size: 18px; -unity-font-style: bold; letter-spacing: 1px; color: #f7f6f2; }
+.brand-group { flex-direction: row; align-items: center; flex-shrink: 0; }
+.brand-icon { width: 26px; height: 26px; margin-right: 7px; flex-shrink: 0; }
 .status-badge { font-size: 12px; padding-left: 8px; padding-right: 8px; padding-top: 4px; padding-bottom: 4px; margin-left: 4px; background-color: #282d35; color: #d6d9df; border-radius: 3px; }
 .tabs { height: 35px; flex-direction: row; align-items: stretch; background-color: #1b1e23; border-bottom-width: 1px; border-bottom-color: #333944; }
 .icon-button { flex-direction: row; align-items: center; justify-content: center; background-color: #282d35; border-color: #474f5e; border-radius: 3px; color: #f7f6f2; }
@@ -11,8 +13,8 @@
 .metric { align-self: center; margin-right: 12px; font-size: 12px; color: #b8bcc4; }
 .body { flex-grow: 1; flex-direction: row; min-height: 0; }
 .inspector { width: 345px; flex-shrink: 0; background-color: #20242a; border-left-width: 1px; border-left-color: #333944; padding: 8px; min-height: 0; }
-.inspector-page { flex-grow: 1; min-height: 0; }
-.section-panel { padding: 10px; margin-bottom: 8px; background-color: #1a1d22; border-width: 1px; border-color: #333944; }
+.inspector-page { flex-grow: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.section-panel { min-width: 0; padding: 10px; margin-bottom: 8px; background-color: #1a1d22; border-width: 1px; border-color: #333944; }
 #section { font-size: 14px; -unity-font-style: bold; margin-bottom: 6px; padding-bottom: 5px; border-bottom-width: 1px; border-bottom-color: #333944; color: #f7f6f2; }
 .row { flex-direction: row; }
 .row > Button { flex-grow: 1; }
@@ -62,8 +64,8 @@ Label { color: #f2f0eb; }
 .axis-field .unity-base-field__label { min-width: 12px; width: 12px; margin-left: 2px; }
 .axis-field .unity-base-field__input { min-width: 0; flex-grow: 1; flex-shrink: 1; }
 .axis-field .unity-base-text-field__input { min-width: 0; padding-left: 2px; padding-right: 2px; }
-.inspector-page .unity-base-field__input { min-height: 24px; }
-.inspector-page .unity-base-field { min-height: 24px; margin-top: 3px; margin-bottom: 3px; }
+.inspector-page .unity-base-field__input { min-height: 24px; min-width: 0; flex-shrink: 1; }
+.inspector-page .unity-base-field { min-height: 24px; min-width: 0; margin-top: 3px; margin-bottom: 3px; }
 .inspector-page .unity-button { min-height: 27px; }
 .context-help-row { flex-direction: row; align-items: center; min-width: 0; }
 .context-help-icon { width: 19px; height: 19px; min-height: 19px; flex-shrink: 0; margin: 0 0 0 3px; padding: 0; border-radius: 10px; border-width: 1px; border-color: #596271; background-color: rgba(0,0,0,0); color: #b8bcc4; font-size: 12px; }
@@ -98,3 +100,9 @@ Label { color: #f2f0eb; }
 .scene-tool-icon { width: 18px; height: 18px; flex-shrink: 0; }
 .scene-tool-key { position: absolute; bottom: 0; right: 1px; font-size: 8px; color: #b8bcc4; background-color: rgba(26,29,34,0.88); padding: 0 1px; -unity-text-align: middle-center; }
 .gizmo-tools .scene-nav-command.selected { border-color: #5685b9; background-color: #263b53; }
+
+/* Compact VRM selection: the native picker is the only button; file names never widen the panel. */
+.vrm-file-picker { height: 34px; min-width: 0; flex-shrink: 0; flex-direction: row; align-items: center; justify-content: flex-start; padding: 4px 8px; margin: 0; border-radius: 4px; }
+.vrm-file-icon { width: 16px; height: 16px; margin-right: 7px; flex-shrink: 0; }
+.vrm-file-name { flex-grow: 1; flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -unity-text-align: middle-left; }
+.vrm-picker-icon { width: 17px; height: 17px; margin-left: 6px; flex-shrink: 0; }

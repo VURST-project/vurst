@@ -136,7 +136,7 @@ namespace Vurst
         int _cropPointer=-1;
         double _cropChangedAt;
 
-        TextField _path;
+        Label _avatarFileName;
         Toggle _transparent;
         Color _background = new Color(.12f, .15f, .18f);
         Button _load,_cameraRefreshButton;
@@ -220,7 +220,12 @@ namespace Vurst
         }
         ScrollView Page(VisualElement parent,VisualElement tabs,string title,string icon,int index)
         {
-            var page=new ScrollView(){name="studio-page-"+index};page.AddToClassList("inspector-page");
+            var page=new ScrollView(ScrollViewMode.Vertical){name="studio-page-"+index,
+                horizontalScrollerVisibility=ScrollerVisibility.Hidden,verticalScrollerVisibility=ScrollerVisibility.Hidden};
+            page.AddToClassList("inspector-page");
+            page.contentContainer.style.minWidth=0;
+            page.contentContainer.style.width=Length.Percent(100);
+            page.contentContainer.style.maxWidth=Length.Percent(100);
             var button=IconButton(icon,title,()=>ToggleTabInspector(index),title);button.name="studio-tab-"+index;button.AddToClassList("studio-tab");
             _pages.Add(page);_tabs.Add(button);tabs.Add(button);parent.Add(page);return page;
         }
@@ -668,8 +673,11 @@ namespace Vurst
             var font=Resources.Load<Font>("VurstUI/LINESeedJP-Regular");
             if(font)root.style.unityFontDefinition=FontDefinition.FromFont(font);
             var header = new VisualElement(); header.AddToClassList("header");
+            var brandGroup=new VisualElement{name="brand-group"};brandGroup.AddToClassList("brand-group");
+            var brandIcon=new VurstBrandMark();
+            brandGroup.Add(brandIcon);
             var brand=new Label("VURST"){name="brand"};var bold=Resources.Load<Font>("VurstUI/LINESeedJP-Bold");
-            if(bold)brand.style.unityFontDefinition=FontDefinition.FromFont(bold);header.Add(brand);
+            if(bold)brand.style.unityFontDefinition=FontDefinition.FromFont(bold);brandGroup.Add(brand);header.Add(brandGroup);
             var spacer=new VisualElement();spacer.style.flexGrow=1;header.Add(spacer);
             _cameraHeaderButton=CaptureHeader("header-camera-toggle","カメラ",ToggleCameraFromHeader,out _cameraBadge);
             _trackingHeaderButton=CaptureHeader("header-tracking-toggle","トラッキング",ToggleTrackingFromHeader,out _trackingBadge);
@@ -698,17 +706,13 @@ namespace Vurst
             _inspectorToggle=IconButton("ic_system_settings-slider","Inspectorを表示",()=>SetInspectorVisible(!_inspectorVisible));
             _inspectorToggle.name="inspector-toggle";_inspectorToggle.AddToClassList("inspector-toggle");tabs.Add(_inspectorToggle);
             var side=Section(avatar,"VRM");
-            _path = new TextField("ファイル");
-            side.Add(_path);_contextTips.Attach(side,_path,"ローカルのVRM 0.x / 1.0を選択します。");
-            side.Add(IconButton("ic_system_import_01","VRMファイル選択",() => {
-                try
-                {
-                    var selected=VrmFilePicker.Pick();
-                    if(!string.IsNullOrEmpty(selected))_path.value=selected;
-                }
-                catch(System.Exception error){SetStatus("ファイル選択失敗");_status.tooltip=error.Message;}
-            },"参照"));
-            _load = new Button(Load) { text = "読込" }; side.Add(_load);
+            _load=new Button(ChooseAvatar){name="vrm-file-picker"};
+            _load.AddToClassList("vrm-file-picker");
+            var fileIcon=Icon("ic_social_user_01");fileIcon.AddToClassList("vrm-file-icon");_load.Add(fileIcon);
+            _avatarFileName=new Label{name="vrm-file-name",pickingMode=PickingMode.Ignore};
+            _avatarFileName.AddToClassList("vrm-file-name");_load.Add(_avatarFileName);
+            var selectIcon=Icon("ic_system_import_01");selectIcon.AddToClassList("vrm-picker-icon");_load.Add(selectIcon);
+            side.Add(_load);UpdateAvatarFileLabel(null);
             side=Section(outputPage,"出力");
             _outputResolution=Choice(side,"解像度",new[]{"960 x 540","1280 x 720","1920 x 1080","2560 x 1440"},2);
             _contextTips.Attach(side,_outputResolution,"Spout出力を停止してから解像度を変更できます。");
@@ -843,7 +847,10 @@ namespace Vurst
             if(_settingsEnabled&&!string.IsNullOrWhiteSpace(_loadedAvatarPath))
             {
                 if(System.IO.File.Exists(_loadedAvatarPath)&&string.Equals(System.IO.Path.GetExtension(_loadedAvatarPath),".vrm",System.StringComparison.OrdinalIgnoreCase))
-                    root.schedule.Execute(()=>{if(_settingsReady&&_path.value==_loadedAvatarPath)Load();}).StartingIn(50);
+                    {
+                    var remembered=_loadedAvatarPath;
+                    root.schedule.Execute(async ()=>{if(_settingsReady&&_loadedAvatarPath==remembered&&!_avatar.IsLoading)await LoadAvatarAsync(remembered);}).StartingIn(50);
+                }
                 else SetStatus("前回のVRMが見つかりません");
             }
 
@@ -869,7 +876,7 @@ namespace Vurst
         internal void RestoreSettings(StudioSettings settings)
         {
             settings.Sanitize();
-            _loadedAvatarPath=settings.avatarPath;_path.SetValueWithoutNotify(settings.avatarPath);
+            _loadedAvatarPath=settings.avatarPath;UpdateAvatarFileLabel(settings.avatarPath);
             _preferredDeviceId=settings.cameraId;
             _cameraResolution.index=System.Array.IndexOf(CameraWidths,settings.captureWidth);_cameraRate.index=System.Array.IndexOf(CameraRates,settings.captureFps);
             _sensingResolution.index=System.Array.IndexOf(SensingEdges,settings.sensingEdge);_sensingRateChoice.index=System.Array.IndexOf(SensingRates,settings.sensingFps);
@@ -896,7 +903,7 @@ namespace Vurst
         }
         void FlushSettings()
         {
-            if(!_settingsEnabled||!_settingsReady||!_camera||_path==null)return;
+            if(!_settingsEnabled||!_settingsReady||!_camera||_load==null)return;
             string json=StudioSettingsStore.Encode(SnapshotSettings());
             if(json==_lastSettingsJson)return;
             if(StudioSettingsStore.Save(_settingsPath,json))_lastSettingsJson=json;
@@ -985,12 +992,33 @@ namespace Vurst
         {
             parent.Add(new Button(() => { _background = c; _transparent.value = false; _camera.SetBackground(false, c); }) { text=text });
         }
-        async void Load()
+        internal void UpdateAvatarFileLabel(string chosen)
         {
-            _load.SetEnabled(false); SetStatus("読込中");
-            try { string chosen=_path.value;await _avatar.LoadAsync(chosen);_loadedAvatarPath=chosen;SetStatus("読込完了"); }
-            catch (System.Exception e) { SetStatus("VRM読込失敗");_status.tooltip=e.Message; }
-            finally { _load.SetEnabled(true); }
+            if(_avatarFileName==null||_load==null)return;
+            string fileName=null;
+            if(!string.IsNullOrEmpty(chosen))try{fileName=System.IO.Path.GetFileName(chosen);}catch(System.ArgumentException){}
+            _avatarFileName.text=string.IsNullOrEmpty(fileName)?"VRMを選択":fileName;
+            _load.tooltip=string.IsNullOrEmpty(chosen)?"VRMを選択して読み込む":_avatarFileName.text+"\nクリックしてVRMを変更";
+        }
+        async void ChooseAvatar()
+        {
+            if(_avatar.IsLoading)return;
+            try{
+                string chosen=VrmFilePicker.Pick(_loadedAvatarPath);
+                if(!string.IsNullOrEmpty(chosen))await LoadAvatarAsync(chosen);
+            }catch(System.Exception error){SetStatus("ファイル選択失敗");_status.tooltip=error.Message;}
+        }
+        internal async System.Threading.Tasks.Task<bool> LoadAvatarAsync(string chosen)
+        {
+            if(string.IsNullOrWhiteSpace(chosen)||_avatar.IsLoading||_shutdownRequested)return false;
+            _load.SetEnabled(false);UpdateAvatarFileLabel(chosen);SetStatus("読込中");
+            try{
+                await _avatar.LoadAsync(chosen);
+                _loadedAvatarPath=chosen;SetStatus("読込完了");
+                return true;
+            }catch(System.Exception error){
+                SetStatus("VRM読込失敗");_status.tooltip=error.Message;return false;
+            }finally{UpdateAvatarFileLabel(_loadedAvatarPath);_load.SetEnabled(true);}
         }
         void SetStatus(string value) { if (_status != null){_status.text=value;_status.tooltip=value;} }
         void SyncCameraControls()

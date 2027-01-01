@@ -83,6 +83,9 @@ namespace Vurst
             if(!font||!font.HasCharacter('校')||!Resources.Load<Texture2D>("VurstUI/ic_system_move_01") ||
                 root.Q<VisualElement>("context-help-popup")?.style.display.value!=DisplayStyle.None || root.Query<Button>("context-help").ToList().Count<8)
             {Fail("Studio UI font, icons or Tips defaults failed.");yield break;}
+            var brandIcon=root.Q<VurstBrandMark>("brand-icon");
+            if(brandIcon==null){Fail("VURST header icon missing.");yield break;}
+            bool wheelAccess=false;
             for(int tab=0;tab<6;tab++)
             {
                 studio.SelectTab(tab);
@@ -92,8 +95,31 @@ namespace Vurst
                     if(page==null||page.style.display.value!=(tab==j?DisplayStyle.Flex:DisplayStyle.None))
                     {Fail("Studio tab visibility failed.");yield break;}
                 }
-                yield return null;
+                for(int j=0;j<3;j++)yield return new WaitForEndOfFrame();
+                var scroll=root.Q<ScrollView>("studio-page-"+tab);
+                if(scroll==null||scroll.horizontalScrollerVisibility!=ScrollerVisibility.Hidden||
+                    scroll.verticalScrollerVisibility!=ScrollerVisibility.Hidden||scroll.mode!=ScrollViewMode.Vertical||
+                    scroll.contentContainer.worldBound.xMax>scroll.contentViewport.worldBound.xMax+2)
+                {Fail("Inspector scrollbar or horizontal overflow: tab "+tab);yield break;}
+                float overflow=scroll.contentContainer.layout.height-scroll.contentViewport.layout.height;
+                if(overflow>20){
+                    scroll.scrollOffset=new Vector2(0,Mathf.Min(30,overflow));
+                    yield return null;
+                    if(scroll.scrollOffset.y<1||Mathf.Abs(scroll.scrollOffset.x)>1)
+                    {Fail("Hidden scrollbar prevented vertical Inspector access.");yield break;}
+                    scroll.scrollOffset=Vector2.zero;wheelAccess=true;
+                }
             }
+            studio.SelectTab(1);
+            studio.UpdateAvatarFileLabel("C:/fixtures/"+new string('L',120)+".vrm");
+            for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
+            var vrmPicker=root.Q<Button>("vrm-file-picker");
+            var vrmName=root.Q<Label>("vrm-file-name");
+            if(vrmPicker==null||vrmName==null||vrmName.text.Contains("/")||vrmName.text.Length!=124||
+                vrmPicker.worldBound.xMax>inspector.worldBound.xMax||vrmName.worldBound.xMax>vrmPicker.worldBound.xMax)
+            {Fail("Long VRM filename expanded the Inspector or exposed its directory.");yield break;}
+            studio.UpdateAvatarFileLabel(studio.SnapshotSettings().avatarPath);
+            Debug.Log("VURST_INSPECTOR_LAYOUT_PASS: header mark, hidden scrollbars, no horizontal overflow, compact long filename, vertical access="+wheelAccess);
             studio.SelectTab(3);yield return null;
             var fovAuto=root.Q<Toggle>("fov-auto-toggle");
             var fovH=root.Q<FloatField>("physical-horizontal-fov");
@@ -321,7 +347,7 @@ namespace Vurst
                 for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
                 // Batch-mode back buffers are not presented; render the actual UI panel to a local RT.
                 var panelSettings=ui.panelSettings;var originalTarget=panelSettings.targetTexture;
-                var target=new RenderTexture(Screen.width,Screen.height,0,RenderTextureFormat.ARGB32);target.Create();
+                var target=new RenderTexture(Screen.width,Screen.height,24,RenderTextureFormat.ARGB32);target.Create();
                 panelSettings.targetTexture=target;
                 void CaptureOverlay(string name){
                     var oldTarget=RenderTexture.active;RenderTexture.active=target;
@@ -332,7 +358,11 @@ namespace Vurst
                 for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
                 CaptureOverlay("calibration.png");studio.SelectTab(0);
                 for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
-                CaptureOverlay("scene.png");panelSettings.targetTexture=originalTarget;
+                CaptureOverlay("scene.png");
+                studio.SelectTab(1);studio.UpdateAvatarFileLabel("C:/fixtures/SampleAvatar.vrm");
+                for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
+                CaptureOverlay("avatar.png");studio.UpdateAvatarFileLabel(studio.SnapshotSettings().avatarPath);
+                panelSettings.targetTexture=originalTarget;
                 Destroy(target);Destroy(overlayMarker);Destroy(previewMaterial);
                 yield return null;
             }
@@ -468,16 +498,20 @@ namespace Vurst
             if (vrmIndex >= 0 && vrmIndex + 1 < arg.Length)
             {
                 var session = FindFirstObjectByType<AvatarSession>();
-                var loading = session.LoadAsync(arg[vrmIndex + 1]);
+                var loading = studio.LoadAvatarAsync(arg[vrmIndex + 1]);
                 while (!loading.IsCompleted) yield return null;
-                if (loading.IsFaulted || !session.Avatar)
-                { Fail("VRM failed: " + loading.Exception); yield break; }
+                if (loading.IsFaulted || !loading.Result || !session.Avatar||
+                    studio.SnapshotSettings().avatarPath!=arg[vrmIndex+1]||
+                    root.Q<Label>("vrm-file-name").text!=System.IO.Path.GetFileName(arg[vrmIndex+1]))
+                { Fail("VRM picker import or remembered filename failed."); yield break; }
                 var retained = session.Avatar;
-                var invalid = session.LoadAsync("missing.vrm");
+                var invalid = studio.LoadAvatarAsync("missing.vrm");
                 while (!invalid.IsCompleted) yield return null;
-                if (!invalid.IsFaulted || session.Avatar != retained)
-                { Fail("Invalid import did not preserve current avatar."); yield break; }
-                _ = invalid.Exception;
+                if (invalid.IsFaulted||invalid.Result||session.Avatar!=retained||
+                    studio.SnapshotSettings().avatarPath!=arg[vrmIndex+1]||
+                    root.Q<Label>("vrm-file-name").text!=System.IO.Path.GetFileName(arg[vrmIndex+1]))
+                { Fail("Invalid import did not preserve current avatar and name."); yield break; }
+                Debug.Log("VURST_VRM_PICKER_PASS: filename-only selection, remembered successful path, failed import preserves avatar");
                 session.ApplyFace(pose,false);
                 yield return null;
                 if(Mathf.Abs(session.Avatar.Runtime.Expression.GetWeight(ExpressionKey.Aa)-.6f)>.001f)

@@ -58,6 +58,7 @@ namespace Vurst
             _camera.backgroundColor = transparent ? Color.clear : new Color(color.r, color.g, color.b, 1);
         }
         UniversalRenderPipeline.SingleCameraRequest _request;
+        internal FramePacingWindow Pacing {get;set;}
         void Awake()
         {
             _camera.enabled = false; // Render the capture independently from the window/display camera.
@@ -70,8 +71,10 @@ namespace Vurst
             _camera.fieldOfView=Fov;_camera.orthographic=Orthographic;
             if(Orthographic)_camera.orthographicSize=Distance*Mathf.Tan(Fov*.5f*Mathf.Deg2Rad);
             _camera.transform.SetPositionAndRotation(Position,Rotation);
+            var start=FramePacingWindow.Stamp();
             if (RenderPipeline.SupportsRenderRequest(_camera, _request))
                 RenderPipeline.SubmitRenderRequest(_camera, _request);
+            Pacing?.Render(FramePacingWindow.Elapsed(start));
         }
     }
 }

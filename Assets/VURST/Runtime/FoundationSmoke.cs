@@ -30,6 +30,27 @@ namespace Vurst
                 ui.rootVisualElement.Q<Button>() == null)
             { Fail("Invalid initial wiring or capture not disabled."); yield break; }
             var studio=FindFirstObjectByType<StudioUI>();
+            // A slow synthetic discovery must never block the render thread, must
+            // detect changes, and must not report the same topology twice.
+            using(var releaseScan=new System.Threading.ManualResetEventSlim(false))
+            {
+                var topology=new CameraTopologyProbe(()=>{
+                    releaseScan.Wait(3000);
+                    return new[]{new CameraDevice("native-b","B"),new CameraDevice("native-a","A")};
+                });
+                topology.Seed(new[]{new CameraDevice("mf:native-a","A")});
+                var started=FramePacingWindow.Stamp();topology.Schedule();bool early=topology.Poll();
+                if(early||FramePacingWindow.Elapsed(started)>100||!topology.Pending)
+                {releaseScan.Set();Fail("Native topology probe blocked or completed prematurely.");yield break;}
+                releaseScan.Set();double deadline=Time.realtimeSinceStartupAsDouble+3;bool changed=false;
+                while(topology.Pending&&Time.realtimeSinceStartupAsDouble<deadline){changed|=topology.Poll();yield return null;}
+                if(!changed||topology.Pending){Fail("Native hotplug change was not observed.");yield break;}
+                topology.Seed(new[]{new CameraDevice("mf:native-a","A"),new CameraDevice("mf:native-b","B")});
+                topology.Schedule();deadline=Time.realtimeSinceStartupAsDouble+3;changed=false;
+                while(topology.Pending&&Time.realtimeSinceStartupAsDouble<deadline){changed|=topology.Poll();yield return null;}
+                if(changed||topology.Pending){Fail("Unchanged native topology incorrectly requested a rescan.");yield break;}
+            }
+            Debug.Log("VURST_CAMERA_TOPOLOGY_PASS: nonblocking discovery, hotplug, unchanged list");
             var root=ui.rootVisualElement;
             var inspector=root.Q<VisualElement>("studio-inspector");
             if(inspector==null||root.Q<Button>("inspector-toggle")==null||root.Q<Button>("header-camera-toggle")==null||

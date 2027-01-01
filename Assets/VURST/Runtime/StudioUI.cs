@@ -164,7 +164,10 @@ namespace Vurst
         Image _comparisonImage;
         Image _cameraDebugImage;
         CameraDebugPreview _cameraDebug;
-        double _captureStarted,_nextDeviceRefresh;
+        double _captureStarted,_nextDeviceRefresh,_nextFallbackRefresh;
+        CameraTopologyProbe _topology;
+        bool _perfBaseline,_testCameraInstalled,_refreshAfterStop,_legacyDiscoveryNeeded;
+        readonly FramePacingWindow _pacing=new();
         double _nextSensingSubmit,_metricStart;
         int _renderFrames,_capturedFrames;
         long _lastCaptured=-1,_lastResultIndex;
@@ -281,6 +284,8 @@ namespace Vurst
             _cancelVirtualNavigation?.Invoke();_physicalViewport?.CancelNavigation();EndEdit();_contextTips?.Hide();
             if(_cropEditing&&index!=2)SetCropEditing(false);
             SyncDiagnostics();RefreshCameraPreview(true);
+            if(_settingsReady&&(index==2||index==3)&&_capture!=null&&!_capture.Active&&
+                _legacyDiscoveryNeeded&&Time.realtimeSinceStartupAsDouble>=_nextFallbackRefresh)RefreshCameras(false);
         }
         void SyncDiagnostics()
         {
@@ -637,8 +642,13 @@ namespace Vurst
         {
             _cameraStartQueued=false;_settingsReady=false;_shutdownRequested=false;_shutdownStarted=false;_quitReady=false;_lastShutdownPending=null;
             var args=System.Environment.GetCommandLineArgs();
-            _settingsEnabled=!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation")&&!args.Contains("-vurst-shutdown-smoke");
-            _quitInterceptEnabled=!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation")&&!args.Contains("-vurst-settings-restart-smoke");
+            bool perf=args.Contains("-vurst-perf-smoke");
+            _pacing.Diagnostics=perf;_perfBaseline=perf&&args.Contains("-vurst-perf-baseline");
+            _testCameraInstalled=false;_refreshAfterStop=false;_legacyDiscoveryNeeded=false;
+            _topology=Application.platform==RuntimePlatform.WindowsPlayer?new CameraTopologyProbe():null;
+            _camera.Pacing=_pacing;
+            _settingsEnabled=!perf&&!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation")&&!args.Contains("-vurst-shutdown-smoke");
+            _quitInterceptEnabled=!perf&&!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation")&&!args.Contains("-vurst-settings-restart-smoke");
             if(_quitInterceptEnabled)Application.wantsToQuit+=OnWantsToQuit;
             _settingsPath=StudioSettingsStore.DefaultPath;
             int settingsFile=System.Array.IndexOf(args,"-vurst-settings-file");
@@ -1060,6 +1070,7 @@ namespace Vurst
         }
         internal void InstallTestCamera(CameraSession session,System.Func<int,int,int,CameraSession> factory)
         {
+            _testCameraInstalled=true;
             _capture.Dispose();_capture=session;_cameraSessionFactory=factory;
             _cameraStartQueued=false;_captureToggle.SetValueWithoutNotify(false);
             RefreshCameras(true);SyncCameraControls();
@@ -1070,7 +1081,7 @@ namespace Vurst
             if(_capture==null||_capture.Active)return;
             _nextDeviceRefresh=Time.realtimeSinceStartupAsDouble+2;
             if(_capture.IsStopping){
-                _nextDeviceRefresh=Time.realtimeSinceStartupAsDouble+.1;
+                _nextDeviceRefresh=Time.realtimeSinceStartupAsDouble+.1;_refreshAfterStop=true;
                 ShowCameraStopping();
                 return;
             }
@@ -1079,7 +1090,14 @@ namespace Vurst
                 string selected=_preferredDeviceId;
                 if(string.IsNullOrEmpty(selected)&&_devices!=null&&_deviceChoice.index>=0&&_deviceChoice.index<_devices.Count)
                     selected=_devices[_deviceChoice.index].Id;
+                var scanStart=FramePacingWindow.Stamp();
                 var next=_capture.ListDevices();
+                _pacing.Scan(FramePacingWindow.Elapsed(scanStart));
+                if(!_testCameraInstalled){
+                    _topology?.Seed(next);
+                    _legacyDiscoveryNeeded=next.Count==0||next.Any(x=>x.Id.StartsWith("unity:",System.StringComparison.Ordinal));
+                }
+                _nextFallbackRefresh=Time.realtimeSinceStartupAsDouble+15;_refreshAfterStop=false;
                 if(!force&&CameraDeviceSelection.SameList(_devices,next)){
                     _captureToggle.SetEnabled(next.Count>0);
                     if(_cameraStatus.text=="停止中")_cameraStatus.text=next.Count==0?"カメラなし":"OFF";
@@ -1098,7 +1116,32 @@ namespace Vurst
                 _cameraStatus.text=next.Count==0?"カメラなし":"OFF";
                 SyncCaptureHeader();
             }
-            catch(System.Exception e){_refreshingDevices=false;_cameraStatus.text="検出失敗";_cameraStatus.tooltip=e.Message;}
+            catch(System.Exception e){_refreshingDevices=false;_refreshAfterStop=false;_nextFallbackRefresh=Time.realtimeSinceStartupAsDouble+15;_cameraStatus.text="検出失敗";_cameraStatus.tooltip=e.Message;}
+        }
+        void PollCameraDiscovery(double now)
+        {
+            if(_capture==null||_capture.Active)return;
+            if(_capture.IsStopping){if(now>=_nextDeviceRefresh)RefreshCameras(false);return;}
+            if(_refreshAfterStop){
+                _refreshAfterStop=false;
+                if(_perfBaseline||_testCameraInstalled||_topology==null){RefreshCameras(false);return;}
+                _captureToggle.SetEnabled(_devices!=null&&_devices.Count>0);
+                _cameraStatus.text=_devices==null||_devices.Count==0?"カメラなし":"OFF";
+                SyncCameraControls();
+                // Poll the native topology now; an unchanged device list does not need a full rescan.
+                _nextDeviceRefresh=now;
+            }
+            if(_perfBaseline||_testCameraInstalled||_topology==null){
+                if(now>=_nextDeviceRefresh)RefreshCameras(false);
+                return;
+            }
+            // Keep automatic hotplug detection, but do not synchronously enumerate unchanged
+            // Windows devices every two seconds on the render thread.
+            if(_topology.Poll()){RefreshCameras(false);return;}
+            if(now>=_nextDeviceRefresh){_nextDeviceRefresh=now+2;_topology.Schedule();}
+            // Unity-only virtual cameras need a main-thread fallback scan, restricted to
+            // camera-related tabs and a slower interval. Manual refresh still works everywhere.
+            if(_legacyDiscoveryNeeded&&(_activeTab==2||_activeTab==3)&&now>=_nextFallbackRefresh)RefreshCameras(false);
         }
         void OnApplicationFocus(bool focused)
         {
@@ -1122,7 +1165,11 @@ namespace Vurst
             _capture?.Dispose();
             _capture = null;
         }
-        void LateUpdate(){if(!_shutdownRequested)_physicalViewport?.Tick();}
+        void LateUpdate(){
+            if(!_shutdownRequested&&_activeTab==3){
+                var start=FramePacingWindow.Stamp();_physicalViewport?.Tick();_pacing.Calibration(FramePacingWindow.Elapsed(start));
+            }
+        }
         void Update()
         {
             if(_shutdownRequested){_cancelVirtualNavigation?.Invoke();_physicalViewport?.CancelNavigation();PollShutdown();return;}
@@ -1131,12 +1178,15 @@ namespace Vurst
             if(movement.sqrMagnitude>0){_camera.Translate(movement);SyncCameraFields();}
             _physicalViewport?.TickNavigation(Time.unscaledDeltaTime);
             double now=Time.realtimeSinceStartupAsDouble;
-            if(_settingsEnabled&&_settingsReady&&now>=_nextSettingsSave){_nextSettingsSave=now+.5;FlushSettings();}
+            _pacing.Tick(Time.unscaledDeltaTime,now,Application.targetFrameRate);
+            if(_settingsEnabled&&_settingsReady&&now>=_nextSettingsSave){
+                _nextSettingsSave=now+.5;var start=FramePacingWindow.Stamp();FlushSettings();_pacing.Settings(FramePacingWindow.Elapsed(start));
+            }
             _renderFrames++;
             if(_capture!=null)
             {
                 PollCameraRestart();
-                if(!_capture.Active&&now>=_nextDeviceRefresh)RefreshCameras(false);
+                PollCameraDiscovery(now);
             }
             if(_activeTab==3&&_comparisonStatus!=null)
             {
@@ -1149,13 +1199,14 @@ namespace Vurst
                 try
                 {
                     long prev=_capture.LatestFrame?.Sequence??-1;
-                    var tick=System.Diagnostics.Stopwatch.StartNew();
+                    var tick=FramePacingWindow.Stamp();
                     _capture.Tick();
                     var frame=_capture.LatestFrame;
                     if(frame!=null&&frame.Sequence!=prev)
                     {
-                        _capturedFrames++;_captureCost+=tick.Elapsed.TotalMilliseconds;_lastCaptured=frame.Sequence;
+                        _capturedFrames++;_captureCost+=FramePacingWindow.Elapsed(tick);_lastCaptured=frame.Sequence;
                         RefreshCameraPreview();
+                        _pacing.Capture(FramePacingWindow.Elapsed(tick));
                     }
                     if(frame!=null)
                     {
@@ -1183,12 +1234,15 @@ namespace Vurst
                 else if(now>=_nextSensingSubmit)
                 {
                     _nextSensingSubmit=now+1.0/_sensingRate;
+                    var submit=FramePacingWindow.Stamp();
                     _sensing.Submit(_crop.Apply(_capture.LatestFrame));
+                    _pacing.Tracking(FramePacingWindow.Elapsed(submit));
                 }
             }
             var sample=_sensing?.Latest;
             if(trackingActive||_trackingWasActive)
             {
+                var poseStart=FramePacingWindow.Stamp();
                 if(!trackingActive||sample==null||now-sample.Frame.TimestampSeconds>.75||sample.Frame.TimestampSeconds<_cropChangedAt)sample=null;
                 var target=FacePose.From(sample,_calibration);
                 target=target.WithChannels(_headChannel.value,_gazeChannel.value,_blinkChannel.value);
@@ -1196,6 +1250,7 @@ namespace Vurst
                 _smoothedFace=FacePose.Blend(_smoothedFace,target,t);
                 _avatar.ApplyFace(_smoothedFace,_mic.Active);
                 _avatar.ApplyHands(_handChannel.value?sample:null,Time.unscaledDeltaTime);
+                _pacing.Tracking(FramePacingWindow.Elapsed(poseStart));
             }
             _trackingWasActive=trackingActive;
             double interval=now-_metricStart;
@@ -1206,7 +1261,8 @@ namespace Vurst
                 long count=System.Math.Max(0,index-_lastResultIndex);
                 double captureMs=_capturedFrames>0?_captureCost/_capturedFrames:0;
                 string detail=latest==null?"":$" · {latest.InferenceMilliseconds:F1}ms";
-                _performance.text=$"描画 {_renderFrames/interval:F0} FPS\n取得 {_capturedFrames/interval:F0} FPS · {captureMs:F1}ms\n推論 {count/interval:F0} FPS"+detail;
+                string pacing=_pacing.P95>0?$" · p95 {_pacing.P95:F1}ms":"";
+                _performance.text=$"描画 {_renderFrames/interval:F0} FPS{pacing}\n取得 {_capturedFrames/interval:F0} FPS · {captureMs:F1}ms\n推論 {count/interval:F0} FPS"+detail;
                 _renderMetric.text=$"{_renderFrames/interval:F0} FPS";
                 SyncCaptureHeader();
                 _cameraProvider.text=_capture.Active?_capture.ProviderName??"":"";

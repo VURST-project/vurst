@@ -46,6 +46,8 @@ namespace Vurst
         long _lastSubmitted = -1, _resultIndex;
         public SensingSession(Func<ISensingService> create) { _create=create ?? throw new ArgumentNullException(nameof(create)); }
         public bool Active { get { lock(_gate) return _active; } }
+        /// <summary>True until the stopped worker has completed native provider disposal.</summary>
+        public bool IsStopping { get { lock(_gate) return !_active&&!_workerFinished; } }
         public string Status { get { lock(_gate) return _status; } }
         public SensingSample Latest { get { lock(_gate) return _latest; } }
         public bool TryStart()
@@ -56,7 +58,9 @@ namespace Vurst
                 if(_active)return true;
                 if(_worker!=null && !_worker.IsCompleted)return false;
                 _active=true;_pending=null;_latest=null;_lastSubmitted=-1;_resultIndex=0;_status="Loading local tracking models...";
-                _workerFinished=false;_worker=Task.Run(Run);return true;
+                _workerFinished=false;
+                try{_worker=Task.Run(Run);return true;}
+                catch{_workerFinished=true;_active=false;_status="Tracking off";throw;}
             }
         }
         public void Submit(CameraFrame frame)
@@ -71,7 +75,10 @@ namespace Vurst
         {
             try
             {
+                // A stop may have arrived while the worker was waiting to be scheduled.
+                lock(_gate)if(!_active)return;
                 using var service=_create();
+                lock(_gate)if(!_active)return;
                 if(!service.TryStart()) throw new InvalidOperationException("Tracking models unavailable.");
                 lock(_gate) { if(_active)_status="Waiting for local frames"; }
                 while(true)
@@ -99,7 +106,7 @@ namespace Vurst
             }
             catch(Exception error)
             {
-                lock(_gate) { _active=false;_pending=null;_latest=null;_status="Tracking failed: "+error.GetBaseException().Message; }
+                lock(_gate) { if(_active)_status="Tracking failed: "+error.GetBaseException().Message; _active=false;_pending=null;_latest=null; }
             }
             finally
             {
@@ -120,16 +127,14 @@ namespace Vurst
         }
         public void Dispose()
         {
-            Task worker;
             lock(_gate)
             {
                 if(_disposed)return;
                 _disposed=true;_active=false;_pending=null;_latest=null;_status="Tracking off";
                 if(_workerFinished)_wake.Dispose();else _wake.Set();
-                worker=_worker;
             }
-            // Do not block the UI on ordinary Stop; allow bounded cleanup during shutdown.
-            worker?.Wait(TimeSpan.FromSeconds(2));
+            // No main-thread join: callers can poll IsStopping before exiting. The worker
+            // owns the provider and closes it before disposing the wait handle.
         }
     }
 }

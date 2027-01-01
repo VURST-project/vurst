@@ -17,6 +17,13 @@ namespace Vurst
         [SerializeField] RenderTexture _output;
         [SerializeField] StyleSheet _style;
         Label _status, _meter, _renderMetric, _cameraBadge, _micBadge, _spoutBadge, _calibrationState;
+        Button _cameraHeaderButton,_micHeaderButton,_spoutHeaderButton,_inspectorToggle;
+        Toggle _micToggle,_spoutToggle;
+        VisualElement _inspector;
+        bool _inspectorVisible=true,_shutdownRequested,_quitReady,_quitInterceptEnabled,_spoutDrainDone;
+        int _shutdownFrame;
+        double _quitDeadline;
+
         readonly System.Collections.Generic.List<VisualElement> _pages=new();
         readonly System.Collections.Generic.List<Button> _tabs=new();
         ContextTips _contextTips;
@@ -117,8 +124,46 @@ namespace Vurst
         ScrollView Page(VisualElement parent,VisualElement tabs,string title,string icon,int index)
         {
             var page=new ScrollView(){name="studio-page-"+index};page.AddToClassList("inspector-page");
-            var button=IconButton(icon,title,()=>SelectTab(index),title);button.name="studio-tab-"+index;button.AddToClassList("studio-tab");
+            var button=IconButton(icon,title,()=>ToggleTabInspector(index),title);button.name="studio-tab-"+index;button.AddToClassList("studio-tab");
             _pages.Add(page);_tabs.Add(button);tabs.Add(button);parent.Add(page);return page;
+        }
+        void ToggleTabInspector(int index)
+        {
+            if(index==_activeTab&&_inspectorVisible){SetInspectorVisible(false);return;}
+            SelectTab(index);SetInspectorVisible(true);
+        }
+        internal void SetInspectorVisible(bool show)
+        {
+            _inspectorVisible=show;
+            if(_inspector!=null)_inspector.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
+            if(_inspectorToggle!=null){_inspectorToggle.EnableInClassList("selected",show);_inspectorToggle.tooltip=show?"Inspectorを隠す":"Inspectorを表示";}
+            if(!show)_contextTips?.Hide();
+        }
+        Button CaptureHeader(string name,string title,System.Action action,out Label caption)
+        {
+            var button=new Button(action){name=name,tooltip=title+"のON/OFF"};
+            button.AddToClassList("capture-header");
+            var dot=new VisualElement{pickingMode=PickingMode.Ignore};dot.AddToClassList("capture-dot");button.Add(dot);
+            caption=new Label(title+" OFF"){pickingMode=PickingMode.Ignore};caption.AddToClassList("capture-caption");button.Add(caption);
+            return button;
+        }
+        void ToggleFromHeader(Toggle target)
+        {
+            if(_shutdownRequested||target==null||!target.enabledInHierarchy)return;
+            target.value=!target.value;
+            SyncCaptureHeader();
+        }
+        void SyncCaptureHeader()
+        {
+            if(_cameraHeaderButton==null)return;
+            SetCaptureIndicator(_cameraHeaderButton,_cameraBadge,"カメラ",_capture?.Active??false,!_shutdownRequested&&_captureToggle!=null&&_captureToggle.enabledSelf&&!(_capture?.IsStopping??false));
+            SetCaptureIndicator(_micHeaderButton,_micBadge,"マイク",_mic&&_mic.Active,!_shutdownRequested&&_micToggle!=null&&_micToggle.enabledSelf);
+            SetCaptureIndicator(_spoutHeaderButton,_spoutBadge,"Spout",_sender&&_sender.enabled,!_shutdownRequested&&_spoutToggle!=null&&_spoutToggle.enabledSelf);
+        }
+        internal static void SetCaptureIndicator(Button button,Label caption,string title,bool on,bool enabled)
+        {
+            button.EnableInClassList("live",on);button.SetEnabled(enabled);
+            caption.text=title+(on?" ON":" OFF");
         }
         public void SelectTab(int index)
         {
@@ -423,9 +468,11 @@ namespace Vurst
 
         void OnEnable()
         {
-            _settingsReady=false;
+            _settingsReady=false;_shutdownRequested=false;_quitReady=false;
             var args=System.Environment.GetCommandLineArgs();
-            _settingsEnabled=!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation");
+            _settingsEnabled=!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation")&&!args.Contains("-vurst-shutdown-smoke");
+            _quitInterceptEnabled=!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation")&&!args.Contains("-vurst-settings-restart-smoke");
+            if(_quitInterceptEnabled)Application.wantsToQuit+=OnWantsToQuit;
             _settingsPath=StudioSettingsStore.DefaultPath;
             int settingsFile=System.Array.IndexOf(args,"-vurst-settings-file");
             if(settingsFile>=0&&settingsFile+1<args.Length&&!string.IsNullOrWhiteSpace(args[settingsFile+1]))
@@ -447,8 +494,10 @@ namespace Vurst
             var brand=new Label("VURST"){name="brand"};var bold=Resources.Load<Font>("VurstUI/LINESeedJP-Bold");
             if(bold)brand.style.unityFontDefinition=FontDefinition.FromFont(bold);header.Add(brand);
             var spacer=new VisualElement();spacer.style.flexGrow=1;header.Add(spacer);
-            _cameraBadge=new Label("カメラ OFF");_micBadge=new Label("マイク OFF");_spoutBadge=new Label("Spout OFF");
-            foreach(var badge in new[]{_cameraBadge,_micBadge,_spoutBadge}){badge.AddToClassList("status-badge");header.Add(badge);}
+            _cameraHeaderButton=CaptureHeader("header-camera-toggle","カメラ",()=>ToggleFromHeader(_captureToggle),out _cameraBadge);
+            _micHeaderButton=CaptureHeader("header-mic-toggle","マイク",()=>ToggleFromHeader(_micToggle),out _micBadge);
+            _spoutHeaderButton=CaptureHeader("header-spout-toggle","Spout",()=>ToggleFromHeader(_spoutToggle),out _spoutBadge);
+            header.Add(_cameraHeaderButton);header.Add(_micHeaderButton);header.Add(_spoutHeaderButton);
             root.Add(header);
             var tabs=new VisualElement();tabs.AddToClassList("tabs");root.Add(tabs);
             var body = new VisualElement(); body.AddToClassList("body"); root.Add(body);
@@ -459,7 +508,7 @@ namespace Vurst
             BindGizmo(viewport);
             _physicalViewport=new PhysicalCameraViewport(_camera,_avatar,_calibration,()=>_calibration.SideOffsetCm,ApplyCalibrationPlacement);
             preview.Add(_physicalViewport.Element);
-            var inspector=new VisualElement();inspector.AddToClassList("inspector");body.Add(inspector);
+            var inspector=new VisualElement(){name="studio-inspector"};_inspector=inspector;inspector.AddToClassList("inspector");body.Add(inspector);
             var scene=Page(inspector,tabs,"シーン","ic_media_video-camera_01",0);
             var avatar=Page(inspector,tabs,"アバター","ic_social_user_01",1);
             var tracking=Page(inspector,tabs,"トラッキング","ic_system_eye_01",2);
@@ -468,6 +517,8 @@ namespace Vurst
             var outputPage=Page(inspector,tabs,"出力","ic_system_import_01",5);
             var tabSpacer=new VisualElement();tabSpacer.style.flexGrow=1;tabs.Add(tabSpacer);
             _renderMetric=new Label("0 FPS");_renderMetric.AddToClassList("metric");tabs.Add(_renderMetric);
+            _inspectorToggle=IconButton("ic_system_settings-slider","Inspectorを表示",()=>SetInspectorVisible(!_inspectorVisible));
+            _inspectorToggle.name="inspector-toggle";_inspectorToggle.AddToClassList("inspector-toggle");tabs.Add(_inspectorToggle);
             var side=Section(avatar,"VRM");
             _path = new TextField("ファイル");
             side.Add(_path);_contextTips.Attach(side,_path,"ローカルのVRM 0.x / 1.0を選択します。");
@@ -533,7 +584,7 @@ namespace Vurst
                     catch (System.Exception e) { _capture.Stop(); _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "起動失敗"; _cameraStatus.tooltip=e.Message; }
                 }
                 _deviceChoice.SetEnabled(!_capture.Active); refresh.SetEnabled(!_capture.Active);
-                _cameraResolution.SetEnabled(!_capture.Active);_cameraRate.SetEnabled(!_capture.Active);
+                _cameraResolution.SetEnabled(!_capture.Active);_cameraRate.SetEnabled(!_capture.Active);SyncCaptureHeader();
             });
             _cameraDebug=new CameraDebugPreview();
             _cameraDebugToggle=new Toggle("カメラプレビュー") { name="camera-debug-toggle" };
@@ -568,25 +619,26 @@ namespace Vurst
             side=Section(tracking,"計測");
             _performance=new Label("計測待ち");_performance.style.whiteSpace=WhiteSpace.Normal;side.Add(_performance);
             side=Section(audio,"マイク");
-            var mic = new Toggle("リップシンク"); side.Add(mic);
+            var mic = new Toggle("リップシンク"){name="microphone-toggle"};_micToggle=mic; side.Add(mic);
             mic.RegisterValueChangedCallback(evt => {
                 if (!evt.newValue) _mic.StopCapture();
                 else if (!_mic.StartCapture()) { mic.SetValueWithoutNotify(false); SetStatus("マイクがありません"); }
+                SyncCaptureHeader();
             });
             _micGainControl=AddSlider(side, "感度", 1, 40, 12, v => _mic.Gain = v,"マイク音量に対する口の開き具合です。");
             _meter = new Label("口 0%"); side.Add(_meter);
             side=Section(outputPage,"Spout");
-            var output = new Toggle("Spout出力"); side.Add(output);
+            var output = new Toggle("Spout出力"){name="spout-output-toggle"};_spoutToggle=output;side.Add(output);
             _contextTips.Attach(side,output,"ONにして、OBSのSpoutソースでVURSTを選択します。");
             output.RegisterValueChangedCallback(evt => {
                 if (evt.newValue && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D11 &&
                     SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D12)
                 {
-                    output.SetValueWithoutNotify(false); SetStatus("SpoutにはDirect3Dが必要"); return;
+                    output.SetValueWithoutNotify(false); SetStatus("SpoutにはDirect3Dが必要");SyncCaptureHeader(); return;
                 }
                 _sender.enabled = evt.newValue;
                 _outputResolution.SetEnabled(!evt.newValue);
-                SetStatus(evt.newValue ? "Spout ON" : "Spout OFF");
+                SetStatus(evt.newValue ? "Spout ON" : "Spout OFF");SyncCaptureHeader();
             });
             var diagnosticRow=new VisualElement();_diagnosticRow=diagnosticRow;diagnosticRow.AddToClassList("diagnostic-row");preview.Add(diagnosticRow);
             _cameraDebugPanel=new VisualElement();_cameraDebugPanel.AddToClassList("camera-debug-panel");
@@ -605,7 +657,7 @@ namespace Vurst
             _status = new Label("VRM未読込") { name = "status" };
             root.Add(_status);
             RestoreSettings(initial);
-            RefreshCameras();
+            RefreshCameras();SyncCaptureHeader();
             _lastSettingsJson=StudioSettingsStore.Encode(SnapshotSettings());
             _nextSettingsSave=Time.realtimeSinceStartupAsDouble+.5;
             _settingsReady=true;
@@ -623,7 +675,7 @@ namespace Vurst
                 avatarPath=_loadedAvatarPath,cameraId=_preferredDeviceId,
                 captureWidth=CameraWidths[_cameraResolution.index],captureFps=CameraRates[_cameraRate.index],
                 sensingEdge=SensingEdges[_sensingResolution.index],sensingFps=SensingRates[_sensingRateChoice.index],
-                outputWidth=OutputWidths[_outputResolution.index],renderFps=Application.targetFrameRate,activeTab=_activeTab,
+                outputWidth=OutputWidths[_outputResolution.index],renderFps=Application.targetFrameRate,activeTab=_activeTab,inspectorVisible=_inspectorVisible,
                 transparent=_transparent.value,background=_background,
                 virtualFocus=_camera.Focus,virtualAngles=new Vector3(_camera.Pitch,_camera.Yaw,_camera.Roll),
                 virtualDistance=_camera.Distance,virtualFov=_camera.Fov,orthographic=_camera.Orthographic,
@@ -661,7 +713,7 @@ namespace Vurst
             _smoothing=settings.smoothing;_smoothingControl.SetValueWithoutNotify(settings.smoothing);
             _mic.Gain=settings.micGain;_micGainControl.SetValueWithoutNotify(settings.micGain);
             _cameraDebugToggle.SetValueWithoutNotify(settings.preview);
-            SelectTab(settings.activeTab);SyncDiagnostics();
+            SelectTab(settings.activeTab);SetInspectorVisible(settings.inspectorVisible);SyncDiagnostics();
         }
         void FlushSettings()
         {
@@ -671,7 +723,62 @@ namespace Vurst
             if(StudioSettingsStore.Save(_settingsPath,json))_lastSettingsJson=json;
             else {_nextSettingsSave=Time.realtimeSinceStartupAsDouble+10;SetStatus("設定保存失敗");}
         }
-        void OnApplicationQuit(){FlushSettings();_settingsReady=false;}
+        bool OnWantsToQuit()
+        {
+            if(_quitReady)return true;
+            if(!_shutdownRequested){BeginShutdown();return false;}
+            // An explicit second close after an unusually slow driver is allowed to request
+            // ordinary Unity termination; never force-kill the process.
+            if(Time.realtimeSinceStartupAsDouble>=_quitDeadline){
+                Debug.LogWarning("VURST shutdown still pending; explicit subsequent close requested.");
+                _quitReady=true;return true;
+            }
+            return false;
+        }
+        void StopCaptureChannels()
+        {
+            // Disable output before releasing render targets; Spout executes close on the render thread.
+            try{if(_sender)_sender.enabled=false;}catch(System.Exception e){Debug.LogWarning("Spout stop: "+e.GetType().Name);}
+            try{if(_mic)_mic.StopCapture();}catch(System.Exception e){Debug.LogWarning("Microphone stop: "+e.GetType().Name);}
+            try{_sensing?.Stop();}catch(System.Exception e){Debug.LogWarning("Sensing stop: "+e.GetType().Name);}
+            try{_capture?.Stop();}catch(System.Exception e){Debug.LogWarning("Camera stop: "+e.GetType().Name);}
+            _captureToggle?.SetValueWithoutNotify(false);_trackingToggle?.SetValueWithoutNotify(false);
+            _micToggle?.SetValueWithoutNotify(false);_spoutToggle?.SetValueWithoutNotify(false);
+            if(_cameraDebugImage!=null)_cameraDebugImage.image=null;
+            _crop.ClearCache();SyncCaptureHeader();
+        }
+        void BeginShutdown()
+        {
+            _shutdownRequested=true;_shutdownFrame=Time.frameCount;_quitDeadline=Time.realtimeSinceStartupAsDouble+12;
+            FlushSettings();_settingsReady=false;
+            _spoutDrainDone=!_sender||!_sender.enabled;
+            StopCaptureChannels();
+            if(!_spoutDrainDone)StartCoroutine(DrainSpoutFrames());
+            _physicalViewport?.SetActive(false);
+            GetComponent<UIDocument>().rootVisualElement.SetEnabled(false);
+            SetStatus("終了処理中");
+            Debug.Log("VURST_SHUTDOWN_REQUESTED");
+        }
+        System.Collections.IEnumerator DrainSpoutFrames()
+        {
+            yield return new WaitForEndOfFrame();
+            yield return new WaitForEndOfFrame();
+            _spoutDrainDone=true;
+        }
+        void PollShutdown()
+        {
+            // At least two rendered frames for the queued native Spout close and buffer retirement.
+            bool cameraPending=_capture!=null&&(_capture.Active||_capture.IsStopping);
+            bool sensingPending=_sensing!=null&&(_sensing.Active||_sensing.IsStopping);
+            if(Time.frameCount>=_shutdownFrame+2&&_spoutDrainDone&&!cameraPending&&!sensingPending&&(!_mic||!_mic.Active)&&(!_sender||!_sender.enabled))
+            {
+                if(_quitReady)return;
+                _quitReady=true;Debug.Log("VURST_SHUTDOWN_COMPLETE");Application.Quit();return;
+            }
+            if(Time.realtimeSinceStartupAsDouble>=_quitDeadline)
+                SetStatus("停止待ち"+(cameraPending?" · カメラ":"")+(sensingPending?" · トラッキング":"")+(!_spoutDrainDone?" · Spout":""));
+        }
+        void OnApplicationQuit(){FlushSettings();_settingsReady=false;StopCaptureChannels();}
 
         DropdownField Choice(VisualElement parent,string label,string[] values,int index)
         {
@@ -727,7 +834,8 @@ namespace Vurst
         }
         void OnDisable()
         {
-            FlushSettings();_settingsReady=false;
+            Application.wantsToQuit-=OnWantsToQuit;
+            FlushSettings();_settingsReady=false;StopCaptureChannels();
             if(_cameraDebugImage!=null)_cameraDebugImage.image=null;
             _cameraDebug?.Dispose();_cameraDebug=null;
             _crop.ClearCache();_physicalViewport?.Dispose();_physicalViewport=null;
@@ -739,9 +847,10 @@ namespace Vurst
             _capture?.Dispose();
             _capture = null;
         }
-        void LateUpdate()=>_physicalViewport?.Tick();
+        void LateUpdate(){if(!_shutdownRequested)_physicalViewport?.Tick();}
         void Update()
         {
+            if(_shutdownRequested){PollShutdown();return;}
             double now=Time.realtimeSinceStartupAsDouble;
             if(_settingsEnabled&&_settingsReady&&now>=_nextSettingsSave){_nextSettingsSave=now+.5;FlushSettings();}
             _renderFrames++;
@@ -810,12 +919,11 @@ namespace Vurst
                 string detail=latest==null?"":$" · {latest.InferenceMilliseconds:F1}ms";
                 _performance.text=$"描画 {_renderFrames/interval:F0} FPS\n取得 {_capturedFrames/interval:F0} FPS · {captureMs:F1}ms\n推論 {count/interval:F0} FPS"+detail;
                 _renderMetric.text=$"{_renderFrames/interval:F0} FPS";
-                _cameraBadge.text=_capture.Active?"カメラ ON":"カメラ OFF";
+                SyncCaptureHeader();
                 _cameraProvider.text=_capture.Active?_capture.ProviderName??"":"";
                 _cameraProvider.style.display=string.IsNullOrEmpty(_cameraProvider.text)?DisplayStyle.None:DisplayStyle.Flex;
                 UpdateCameraIntrinsics();
-                _micBadge.text=_mic.Active?"マイク ON":"マイク OFF";
-                _spoutBadge.text=_sender.enabled?"Spout ON":"Spout OFF";
+
                 if(trackingActive)_trackingStatus.text=_sensing.Status;
                 _metricStart=now;_renderFrames=0;_capturedFrames=0;_captureCost=0;_lastResultIndex=index;
             }

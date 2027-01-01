@@ -400,8 +400,12 @@ namespace Vurst
             SetActive(false);
             _disposed=true;
             Element.RemoveFromHierarchy();
-            if(_viewCamera)UnityEngine.Object.Destroy(_viewCamera.gameObject);
-            if(_viewTexture){_viewTexture.Release();UnityEngine.Object.Destroy(_viewTexture);}
+            if(_viewCamera){_viewCamera.targetTexture=null;UnityEngine.Object.Destroy(_viewCamera.gameObject);}
+            if(_viewTexture)
+            {
+                if(RenderTexture.active==_viewTexture)RenderTexture.active=null;
+                _viewTexture.Release();UnityEngine.Object.Destroy(_viewTexture);
+            }
         }
     }
 }

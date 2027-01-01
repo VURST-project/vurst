@@ -29,6 +29,26 @@ namespace Vurst
             { Fail("Invalid initial wiring or capture not disabled."); yield break; }
             var studio=FindFirstObjectByType<StudioUI>();
             var root=ui.rootVisualElement;
+            var inspector=root.Q<VisualElement>("studio-inspector");
+            if(inspector==null||root.Q<Button>("inspector-toggle")==null||root.Q<Button>("header-camera-toggle")==null||
+                root.Q<Button>("header-mic-toggle")==null||root.Q<Button>("header-spout-toggle")==null)
+            {Fail("Inspector or header capture toggles missing.");yield break;}
+            studio.SetInspectorVisible(false);
+            if(inspector.style.display.value!=DisplayStyle.None||studio.SnapshotSettings().inspectorVisible)
+            {Fail("Inspector did not collapse.");yield break;}
+            studio.SetInspectorVisible(true);
+            if(inspector.style.display.value!=DisplayStyle.Flex||!studio.SnapshotSettings().inspectorVisible)
+            {Fail("Inspector did not restore.");yield break;}
+            var badge=new Button();var caption=new Label();
+            StudioUI.SetCaptureIndicator(badge,caption,"Camera",true,true);
+            if(!badge.ClassListContains("live")||caption.text!="Camera ON"){Fail("Live capture indicator failed.");yield break;}
+            StudioUI.SetCaptureIndicator(badge,caption,"Camera",false,false);
+            if(badge.ClassListContains("live")||caption.text!="Camera OFF"||badge.enabledSelf)
+            {Fail("Off capture indicator failed.");yield break;}
+            Debug.Log("VURST_HEADER_INSPECTOR_PASS: collapse and live indicator states");
+            if(!SensingShutdownValidation.ValidateSynthetic()){Fail("Nonblocking sensing shutdown fence failed.");yield break;}
+            Debug.Log("VURST_SENSING_SHUTDOWN_PASS: nonblocking stop, stale result rejected, native close fence");
+
             if(!ValidateSettings(studio,sender,mic))
             {Fail("Studio preferences round-trip, fallback or privacy defaults failed.");yield break;}
             Debug.Log("VURST_SETTINGS_PASS: atomic local save, corrupted file fallback, restored values and capture OFF");
@@ -292,6 +312,9 @@ namespace Vurst
                     sequence++;
                 }
                 sensing.Stop();
+                double closeDeadline=Time.realtimeSinceStartupAsDouble+8;
+                while(sensing.IsStopping&&Time.realtimeSinceStartupAsDouble<closeDeadline)yield return null;
+                if(sensing.IsStopping){Fail("Sensing shutdown did not finish.");yield break;}
                 if(sensing.Active||sensing.Latest!=null){Fail("Sensing stop retained stale result.");yield break;}
             }
             Debug.Log("VURST_SMOKE_PASS: UI, defaults, tracking contract, transparent and solid pixels");
@@ -306,7 +329,7 @@ namespace Vurst
                 var settings=new StudioSettings{
                     avatarPath="fixture.vrm",cameraId="fixture-camera",captureWidth=1280,captureFps=60,
                     sensingEdge=480,sensingFps=15,outputWidth=1280,renderFps=120,activeTab=2,
-                    transparent=false,orthographic=true,preview=true,autoFov=false,mirror=true,
+                    transparent=false,orthographic=true,preview=true,autoFov=false,mirror=true,inspectorVisible=false,
                     head=false,gaze=false,blink=false,hands=false,background=new Color(.2f,.4f,.6f,1),
                     virtualFocus=new Vector3(.3f,1.4f,.2f),virtualAngles=new Vector3(15,45,5),virtualDistance=2.4f,virtualFov=48,
                     smoothing=12,micGain=19,physicalPosition=new Vector3(8,15,90),physicalAngles=new Vector3(-12,6,3),

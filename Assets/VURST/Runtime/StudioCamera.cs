@@ -32,6 +32,7 @@ namespace Vurst
             var target=_camera.targetTexture;
             if(!target||width<=0||height<=0)return;
             if(target.width==width&&target.height==height)return;
+            if(RenderTexture.active==target)RenderTexture.active=null;
             target.Release();target.width=width;target.height=height;target.Create();
         }
         public void SetBackground(bool transparent, Color color)

@@ -11,7 +11,7 @@ namespace Vurst
         public int version=1;
         public string avatarPath="", cameraId="";
         public int captureWidth=640,captureFps=30,sensingEdge=640,sensingFps=30,outputWidth=1920,renderFps=60,activeTab=0;
-        public bool transparent=true,orthographic=false,preview=false,autoFov=true,mirror=false;
+        public bool transparent=true,orthographic=false,preview=false,autoFov=true,mirror=false,inspectorVisible=true;
         public bool head=true,gaze=true,blink=true,hands=true;
         public Color background=new Color(.12f,.15f,.18f,1);
         public Vector3 virtualFocus=new Vector3(0,.92f,0),virtualAngles=new Vector3(0,180,0);

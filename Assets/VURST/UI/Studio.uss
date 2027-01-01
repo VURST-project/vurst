@@ -73,3 +73,14 @@ Label { color: #f2f0eb; }
 .camera-crop-overlay { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
 .diagnostic-row.crop-editor-active { flex-grow: 1; flex-basis: 0; min-height: 0; }
 .camera-debug-panel.crop-editor-active { flex-grow: 1; height: auto; min-height: 0; }
+
+.capture-header { flex-direction: row; align-items: center; justify-content: center; height: 26px; padding: 3px 8px; margin: 0 0 0 4px; background-color: #282d35; border-width: 1px; border-color: #474f5e; border-radius: 3px; }
+.capture-dot { width: 7px; height: 7px; border-radius: 4px; background-color: #737986; margin-right: 5px; }
+.capture-caption { font-size: 12px; color: #d6d9df; }
+.capture-header.live { background-color: #3a2329; border-color: #b94e55; }
+.capture-header.live .capture-dot { background-color: #f15a60; }
+.capture-header.live .capture-caption { color: #ffd4d4; }
+.capture-header:hover { border-color: #b8bcc4; }
+.capture-header.live:hover { border-color: #f15a60; }
+.inspector-toggle { width: 30px; height: 28px; align-self: center; margin: 0 5px 0 0; padding: 3px; }
+.inspector-toggle .ui-icon { margin-right: 0; }

@@ -11,15 +11,21 @@ namespace Vurst
         readonly ICameraService _service;
         public CameraFrame LatestFrame { get; private set; }
         public bool Active => _service.IsRunning;
-        public CameraSession(int width,int height,int fps):this(new CameraService(new WebCamTextureDriver(width,height,fps))) {}
+        public CameraIntrinsics? Intrinsics=>(_service as CameraService)?.Intrinsics;
+        public string ProviderName=>(_service as CameraService)?.CameraProviderName;
+        public string ProviderStatus=>(_service as CameraService)?.CameraStatus;
+        public bool IsStopping=>(_service as CameraService)?.IsStopping??false;
+
+        public CameraSession(int width,int height,int fps):this(new CameraService(new PreferredCameraDriver(width,height,fps))) {}
         public CameraSession(ICameraService service = null)
         {
-            _service = service ?? new CameraService(new WebCamTextureDriver());
+            _service = service ?? new CameraService(new PreferredCameraDriver());
         }
         public IReadOnlyList<CameraDevice> ListDevices() => _service.ListDevices();
         public bool TryStart(string deviceId)
         {
             if (Active) return true;
+            if(IsStopping)return false;
             LatestFrame = null;
             _service.SelectDevice(deviceId);
             return _service.TryStart();

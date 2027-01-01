@@ -27,7 +27,7 @@ namespace Vurst
             HeightOffsetCm=Mathf.Clamp(Finite(heightOffsetCm),-100,100);
             DistanceCm=Mathf.Clamp(Finite(distanceCm),10,300);
             Pitch=Mathf.Clamp(Finite(pitch),-90,90);Yaw=Mathf.Clamp(Finite(yaw),-180,180);Roll=Mathf.Clamp(Finite(roll),-180,180);
-            HorizontalFov=Mathf.Clamp(Finite(horizontalFov),10,170);VerticalFov=Mathf.Clamp(Finite(verticalFov),10,170);Mirror=mirror;
+            HorizontalFov=Mathf.Clamp(Finite(horizontalFov),1,179);VerticalFov=Mathf.Clamp(Finite(verticalFov),1,179);Mirror=mirror;
         }
         public float SuggestedPitch => -Mathf.Atan2(HeightOffsetCm,Mathf.Sqrt(DistanceCm*DistanceCm+SideOffsetCm*SideOffsetCm))*Mathf.Rad2Deg;
         static float Finite(float value)=>float.IsNaN(value)||float.IsInfinity(value)?0:value;

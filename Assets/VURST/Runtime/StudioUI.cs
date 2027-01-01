@@ -1,6 +1,7 @@
 using Klak.Spout;
 using System.Linq;
 using Vurst.PluginSdk;
+using Vurst.Camera;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -47,7 +48,11 @@ namespace Vurst
         System.Collections.Generic.IReadOnlyList<CameraDevice> _devices;
         DropdownField _deviceChoice;
         Toggle _captureToggle;
-        Label _cameraStatus, _cameraDebugStatus;
+        Label _cameraStatus, _cameraDebugStatus, _cameraProvider, _fovSource;
+        FloatField _horizontalFovField,_verticalFovField;
+        bool _autoFov=true,_driverFovApplied;
+        float _manualHfov=70,_manualVfov=43;
+
         Toggle _cameraDebugToggle;
         VisualElement _cameraDebugPanel;
         Image _cameraDebugImage;
@@ -211,8 +216,11 @@ namespace Vurst
             var pitch=Field("傾き (°)",_calibration.Pitch);
             var yaw=Field("左右回転 (°)",_calibration.Yaw);
             var roll=Field("回転 (°)",_calibration.Roll);
-            var hfov=Field("水平FOV",_calibration.HorizontalFov,"カメラの水平画角。現在は機種の仕様値を入力します。");
-            var vfov=Field("垂直FOV",_calibration.VerticalFov,"カメラの垂直画角。現在は機種の仕様値を入力します。");
+            var hfov=Field("水平FOV",_calibration.HorizontalFov,"カメラの水平画角。内部パラメータを取得できない場合は機種の仕様値を入力します。");_horizontalFovField=hfov;hfov.name="physical-horizontal-fov";
+            var vfov=Field("垂直FOV",_calibration.VerticalFov,"カメラの垂直画角。内部パラメータを取得できない場合は機種の仕様値を入力します。");_verticalFovField=vfov;vfov.name="physical-vertical-fov";
+            var auto=new Toggle("FOV自動取得"){value=_autoFov,name="fov-auto-toggle"};box.Add(auto);_fovSource=new Label("手動");box.Add(_fovSource);
+            _contextTips.Attach(box,auto,"実際のカメラが内部パラメータを提供する場合は画角を自動算出します。非対応機種は手動入力できます。");
+            auto.RegisterValueChangedCallback(e=>{_autoFov=e.newValue;UpdateCameraIntrinsics();});
             var mirror=new Toggle("反転"){value=_calibration.Mirror};box.Add(mirror);
             _syncCalibrationFields=()=>{
                 side.SetValueWithoutNotify(_calibration.SideOffsetCm);height.SetValueWithoutNotify(_calibration.HeightOffsetCm);distance.SetValueWithoutNotify(_calibration.DistanceCm);
@@ -224,7 +232,9 @@ namespace Vurst
                 _calibration.SetPlacement(height.value,distance.value,pitch.value,yaw.value,roll.value,hfov.value,vfov.value,mirror.value,side.value);
                 _syncCalibrationFields();
             }
-            foreach(var f in new[]{side,height,distance,pitch,yaw,roll,hfov,vfov})f.RegisterValueChangedCallback(_=>Change());
+            foreach(var f in new[]{side,height,distance,pitch,yaw,roll})f.RegisterValueChangedCallback(_=>Change());
+            hfov.RegisterValueChangedCallback(_=>{if(!_driverFovApplied){_manualHfov=hfov.value;Change();_manualHfov=_calibration.HorizontalFov;}});
+            vfov.RegisterValueChangedCallback(_=>{if(!_driverFovApplied){_manualVfov=vfov.value;Change();_manualVfov=_calibration.VerticalFov;}});
             mirror.RegisterValueChangedCallback(_=>Change());
             box.Add(new Button(()=>{pitch.value=_calibration.SuggestedPitch;}){text="配置から傾きを計算"});
             var neutral=Section(parent,"ニュートラル校正");
@@ -239,6 +249,30 @@ namespace Vurst
             row.Add(calibrate);
             row.Add(new Button(()=>{_calibration.ResetNeutral();_calibrationState.text="未校正";}){text="リセット"});
             _contextTips.Attach(neutral,row,"カメラ正面を自然に見た状態で校正を押すと、姿勢と視線の基準を記録します。");
+        }
+        void UpdateCameraIntrinsics()=>ApplyCameraIntrinsics(_capture?.Intrinsics);
+        internal void ApplyCameraIntrinsics(CameraIntrinsics? native)
+        {
+            if(_horizontalFovField==null||_verticalFovField==null)return;
+            bool automatic=_autoFov&&native.HasValue&&native.Value.HorizontalFov>=1&&native.Value.HorizontalFov<=179&&native.Value.VerticalFov>=1&&native.Value.VerticalFov<=179;
+            bool restore=_driverFovApplied&&!automatic;
+            if(automatic){
+                var data=native.Value;
+                if(!_driverFovApplied||Mathf.Abs(_calibration.HorizontalFov-(float)data.HorizontalFov)>.01f||Mathf.Abs(_calibration.VerticalFov-(float)data.VerticalFov)>.01f){
+                    _calibration.SetPlacement(_calibration.HeightOffsetCm,_calibration.DistanceCm,_calibration.Pitch,_calibration.Yaw,_calibration.Roll,(float)data.HorizontalFov,(float)data.VerticalFov,_calibration.Mirror,_calibration.SideOffsetCm);
+                    _syncCalibrationFields?.Invoke();
+                }
+                _fovSource.text="自動";
+                _fovSource.tooltip=$"{data.Width} × {data.Height} · {data.Source}";
+            }
+            else
+            {
+                if(restore){_calibration.SetPlacement(_calibration.HeightOffsetCm,_calibration.DistanceCm,_calibration.Pitch,_calibration.Yaw,_calibration.Roll,_manualHfov,_manualVfov,_calibration.Mirror,_calibration.SideOffsetCm);_syncCalibrationFields?.Invoke();}
+                _fovSource.text=_autoFov?"手動（未取得）":"手動";
+                _fovSource.tooltip=null;
+            }
+            if(_driverFovApplied!=automatic){_horizontalFovField.SetEnabled(!automatic);_verticalFovField.SetEnabled(!automatic);}
+            _driverFovApplied=automatic;
         }
         void ApplyCalibrationPlacement(Vector3 position,Vector3 rotation)
         {
@@ -413,6 +447,7 @@ namespace Vurst
             var refresh = IconButton("ic_system_rotate-counterclockwise_01","カメラ一覧を更新",RefreshCameras,"更新"); side.Add(refresh);
             _captureToggle = new Toggle("カメラ入力") { name = "camera-input-toggle" }; side.Add(_captureToggle);
             _cameraStatus = new Label("OFF") { name = "camera-input-status" }; side.Add(_cameraStatus);
+            _cameraProvider=new Label("");_cameraProvider.style.display=DisplayStyle.None;side.Add(_cameraProvider);
             _captureToggle.RegisterValueChangedCallback(evt => {
                 if (!evt.newValue) { _capture.Stop(); _crop.ClearCache(); _cameraStatus.text = "OFF"; _trackingToggle.value = false; _cameraDebugToggle.value=false; RefreshCameras(); }
                 else
@@ -533,13 +568,18 @@ namespace Vurst
         {
             if(_capture==null||_capture.Active)return;
             _nextDeviceRefresh=Time.realtimeSinceStartupAsDouble+2;
+            if(_capture.IsStopping){_captureToggle.SetEnabled(false);_cameraStatus.text="停止中";return;}
             try
             {
                 string selected=null;
                 if(_devices!=null&&_deviceChoice.index>=0&&_deviceChoice.index<_devices.Count)
                     selected=_devices[_deviceChoice.index].Id;
                 var next=_capture.ListDevices();
-                if(!force&&CameraDeviceSelection.SameList(_devices,next))return;
+                if(!force&&CameraDeviceSelection.SameList(_devices,next)){
+                    _captureToggle.SetEnabled(next.Count>0);
+                    if(_cameraStatus.text=="停止中")_cameraStatus.text=next.Count==0?"カメラなし":"OFF";
+                    return;
+                }
                 _devices=next;
                 _deviceChoice.choices=next.Count==0
                     ? new System.Collections.Generic.List<string>{"カメラなし"}
@@ -594,10 +634,11 @@ namespace Vurst
                         if(_cameraDebugToggle.value&&now-_metricStart>=.5)
                             _cameraDebugStatus.text=age>1?"入力停止":$"{frame.Width} × {frame.Height} · {frame.RotationDegrees}°";
                     }
-                    else if(now-_captureStarted>2)_cameraStatus.text="入力待ち";
+                    else if(now-_captureStarted>2){_cameraStatus.text="入力待ち";_cameraStatus.tooltip=_capture.ProviderStatus;}
                 }
                 catch(System.Exception e){_captureToggle.value=false;_cameraStatus.text="取得失敗";_cameraStatus.tooltip=e.Message;}
             }
+            if(_capture!=null&&_captureToggle.value&&!_capture.Active){string reason=_capture.ProviderStatus;_captureToggle.value=false;_cameraStatus.text="起動失敗";_cameraStatus.tooltip=reason;}
             bool trackingActive=_sensing!=null&&_sensing.Active;
             if(_sensing!=null&&_trackingToggle.value)
             {
@@ -634,6 +675,9 @@ namespace Vurst
                 _performance.text=$"描画 {_renderFrames/interval:F0} FPS\n取得 {_capturedFrames/interval:F0} FPS · {captureMs:F1}ms\n推論 {count/interval:F0} FPS"+detail;
                 _renderMetric.text=$"{_renderFrames/interval:F0} FPS";
                 _cameraBadge.text=_capture.Active?"カメラ ON":"カメラ OFF";
+                _cameraProvider.text=_capture.Active?_capture.ProviderName??"":"";
+                _cameraProvider.style.display=string.IsNullOrEmpty(_cameraProvider.text)?DisplayStyle.None:DisplayStyle.Flex;
+                UpdateCameraIntrinsics();
                 _micBadge.text=_mic.Active?"マイク ON":"マイク OFF";
                 _spoutBadge.text=_sender.enabled?"Spout ON":"Spout OFF";
                 if(trackingActive)_trackingStatus.text=_sensing.Status;

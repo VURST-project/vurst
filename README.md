@@ -4,9 +4,9 @@
 A Windows-first VRM avatar studio for webcam-driven streaming and OBS.
 ## Foundation
 Unity 6000.3.6f1, URP, UI Toolkit, UniVRM 0.131.5 and KlakSpout 2.0.6. Open the project using Unity Hub, open Assets/VURST/Scenes/Studio.unity, then enter Play Mode. Choose a local VRM file (VRM 1.0 or migration from 0.x), adjust the camera and background, and optionally enable microphone LipSync and Spout.
-The preview and Spout use the same RGBA render texture, without including the control UI. Spout is disabled by default. Webcam face/hand tracking is not implemented yet; TrackingFrame/ITrackingProvider define an integration boundary. No tracking data, voice or avatar is uploaded. No personal VRM or model weights are included.
+The preview and Spout use the same RGBA render texture, without including the control UI. Spout is disabled by default. Optional MediaPipe sensing is available via the independent service package. No tracking data, voice or avatar is uploaded. No personal VRM or model weights are included.
 ## Next
-Install the pinned prebuilt MediaPipe Unity Plugin (v0.16.3), and wire Face Landmarker and Hand Landmarker via the provider interface. Verify CPU inference on Windows, mirrored coordinates, 52 blendshapes, head pose, 21 landmarks per hand and humanoid IK. Full-body tracking, NDI, animation are out of scope.
+Full 3D head pose and hand skeletal retargeting are next. This version maps jaw and blinks plus limited image-plane head roll; hand detections are displayed but do not drive the rig. Full-body tracking, NDI, animation are out of scope.
 Reference: https://github.com/homuler/MediaPipeUnityPlugin/releases/tag/v0.16.3
 
 ## Verification
@@ -19,4 +19,9 @@ See [target plugin architecture](docs/architecture.md) for the proposed SDK, ser
 ## License
 VURST-owned source and documentation are MIT licensed. See [LICENSE.md](LICENSE.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Camera input is provided by the official service-camera package. Refresh, select and explicitly enable a local webcam; frames remain in memory for the upcoming sensing adapter. No raw camera image is sent to OBS. Hardware verification is opt-in.
+Camera input is provided by the official service-camera package. Refresh, select and explicitly enable a local webcam; frames remain in memory for the optional sensing adapter. No raw camera image is sent to OBS. Hardware verification is opt-in.
+
+## Optional local sensing
+Close Unity and run `./scripts/enable-sensing.ps1` in PowerShell. This validates pinned upstream assets and adds the native UPM tarball and Sensing service to the local manifest. It does not activate devices. Reopen Unity, refresh/select/enable the webcam, then explicitly enable face/hand tracking. Models live locally under StreamingAssets/Models and are not committed. The default checked-in manifest remains buildable without MediaPipe. Local manifest/lock changes are intentionally not committed. Run the script with -Disable to remove the optional provider.
+
+A separate worker receives the newest frame at most ten times a second; no frame backlog or raw image output. Failed, absent and stale detections clear the pose. Microphone owns jaw while microphone LipSync is active. Hand retargeting and physical webcam calibration remain unverified.

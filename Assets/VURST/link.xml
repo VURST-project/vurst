@@ -1,0 +1,5 @@
+<linker>
+  <assembly fullname="Vurst.Sensing" ignoreIfMissing="1">
+    <type fullname="Vurst.Sensing.MediaPipeSensingService" preserve="all" />
+  </assembly>
+</linker>

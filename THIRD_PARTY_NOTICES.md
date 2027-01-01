@@ -6,3 +6,5 @@ The MIT license applies to original VURST source and documentation. The Unity ed
 - KlakSpout: https://github.com/keijiro/KlakSpout/blob/main/LICENSE
 
 Consult the exact pinned packages in Packages/manifest.json and packages-lock.json. Personal VRM avatars and model files are not distributed.
+- Optional MediaPipeUnityPlugin 0.16.3: https://github.com/homuler/MediaPipeUnityPlugin
+- Official Face and Hand Landmarker models: https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker and https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker; downloaded locally and not included in source.

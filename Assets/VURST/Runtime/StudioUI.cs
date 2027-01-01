@@ -26,7 +26,12 @@ namespace Vurst
         DropdownField _deviceChoice;
         Toggle _captureToggle;
         Label _cameraStatus;
-        double _nextCaptureRead;
+        double _nextCaptureRead, _nextSensingSubmit;
+        SensingSession _sensing;
+        Toggle _trackingToggle;
+        Label _trackingStatus;
+        bool _trackingWasActive;
+        string _models;
         public CameraFrame LatestCameraFrame => _capture?.LatestFrame;
         VisualElement LeftLabel(string title) => new Label(title) { name = "section" };
 
@@ -63,7 +68,7 @@ namespace Vurst
             AddColor(colors, "Green", new Color(0, .7f, 0));
             AddColor(colors, "White", Color.white);
             side.Add(LeftLabel("Tracking"));
-            side.Add(new Label("Face / Hands: adapter pending"));
+
             _capture = new CameraSession();
             _deviceChoice = new DropdownField("Webcam", new System.Collections.Generic.List<string>{"Refresh to list"}, 0);
             side.Add(_deviceChoice);
@@ -71,7 +76,7 @@ namespace Vurst
             _captureToggle = new Toggle("Enable local webcam input") { name = "camera-input-toggle" }; side.Add(_captureToggle);
             _cameraStatus = new Label("Camera off") { name = "camera-input-status" }; side.Add(_cameraStatus);
             _captureToggle.RegisterValueChangedCallback(evt => {
-                if (!evt.newValue) { _capture.Stop(); _cameraStatus.text = "Camera off"; }
+                if (!evt.newValue) { _capture.Stop(); _cameraStatus.text = "Camera off"; _trackingToggle.value = false; }
                 else
                 {
                     try
@@ -84,6 +89,20 @@ namespace Vurst
                     catch (System.Exception e) { _capture.Stop(); _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "Camera start failed: " + e.Message; }
                 }
                 _deviceChoice.SetEnabled(!_capture.Active); refresh.SetEnabled(!_capture.Active);
+            });
+            _models=System.IO.Path.Combine(Application.streamingAssetsPath,"Models");
+            _sensing=new SensingSession(()=>SensingProvider.Create(_models));
+            _trackingToggle=new Toggle("Enable face / hand tracking") { name="tracking-toggle" }; side.Add(_trackingToggle);
+            _trackingStatus=new Label(SensingProvider.IsAvailable(_models)?"Tracking off":"Optional Sensing package / models not installed") { name="tracking-status" };side.Add(_trackingStatus);
+            _trackingToggle.RegisterValueChangedCallback(evt=>{
+                if(!evt.newValue){_sensing.Stop();_trackingStatus.text="Tracking off";return;}
+                if(!_capture.Active||!SensingProvider.IsAvailable(_models)||!_sensing.TryStart()){
+                    _trackingToggle.SetValueWithoutNotify(false);
+                    _trackingStatus.text=!SensingProvider.IsAvailable(_models)?"Install optional Sensing package and models first.":!_capture.Active?"Enable webcam input first.":"Tracking is still stopping.";
+                    return;
+                }
+                _nextSensingSubmit=0;
+                _trackingStatus.text=_sensing.Status;
             });
             var mic = new Toggle("Microphone lip sync"); side.Add(mic);
             mic.RegisterValueChangedCallback(evt => {
@@ -105,7 +124,7 @@ namespace Vurst
             });
             var preview = new VisualElement(); preview.AddToClassList("preview"); body.Add(preview);
             var image = new Image { image = _output, scaleMode = ScaleMode.ScaleToFit }; image.AddToClassList("frame"); preview.Add(image);
-            _status = new Label("Choose a local VRM file. Face/hand tracking is not connected. Webcam, microphone and Spout are off.") { name = "status" };
+            _status = new Label("Choose a local VRM file. Webcam, tracking, microphone and Spout are off.") { name = "status" };
             root.Add(_status);
         }
         void AddSlider(VisualElement parent,string name,float min,float max,float val,System.Action<float> set)
@@ -140,6 +159,10 @@ namespace Vurst
         }
         void OnDisable()
         {
+            _sensing?.Dispose();
+            _sensing=null;
+            if(_trackingWasActive&&_avatar&&_mic)_avatar.ApplyFace(default,_mic.Active);
+            _trackingWasActive=false;
             _capture?.Dispose();
             _capture = null;
         }
@@ -159,7 +182,25 @@ namespace Vurst
                     _captureToggle.value = false; _cameraStatus.text = "Camera frame failed: " + e.Message;
                 }
             }
-            if (_mic.Active || _micWasActive) _avatar.SetMouth(_mic.Weight);
+            bool trackingActive=_sensing!=null&&_sensing.Active;
+            if(_sensing!=null&&_trackingToggle.value)
+            {
+                _trackingStatus.text=_sensing.Status;
+                if(!trackingActive)_trackingToggle.SetValueWithoutNotify(false);
+                else if(Time.realtimeSinceStartupAsDouble>=_nextSensingSubmit)
+                {
+                    _nextSensingSubmit=Time.realtimeSinceStartupAsDouble+.1;
+                    _sensing.Submit(_capture.LatestFrame);
+                }
+            }
+            if(trackingActive||_trackingWasActive)
+            {
+                var sample=_sensing.Latest;
+                if(!trackingActive||sample==null||Time.realtimeSinceStartupAsDouble-sample.Frame.TimestampSeconds>.75)sample=null;
+                _avatar.ApplyFace(FacePose.From(sample),_mic.Active);
+            }
+            _trackingWasActive=trackingActive;
+            if (_mic.Active || (_micWasActive&&!trackingActive)) _avatar.SetMouth(_mic.Weight);
             _micWasActive = _mic.Active;
             if (_meter != null) _meter.text = $"Mouth {Mathf.RoundToInt(_mic.Weight * 100)}%";
         }

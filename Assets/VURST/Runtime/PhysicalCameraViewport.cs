@@ -17,6 +17,8 @@ namespace Vurst
         readonly CameraCalibration _calibration;
         readonly Func<float> _sideOffsetCm;
         readonly Action<Vector3,Vector3> _applyPlacement;
+        readonly Action _beginEdit,_endEdit;
+        Vector3 _viewPan;
         readonly UnityEngine.Camera _viewCamera;
         readonly RenderTexture _viewTexture;
         readonly UnityEngine.Camera _comparisonCamera;
@@ -45,13 +47,14 @@ namespace Vurst
         internal UnityEngine.Camera ComparisonCamera => _comparisonCamera;
 
         public PhysicalCameraViewport(StudioCamera studio, AvatarSession avatar, CameraCalibration calibration,
-            Func<float> sideOffsetCm, Action<Vector3,Vector3> applyPlacement)
+            Func<float> sideOffsetCm, Action<Vector3,Vector3> applyPlacement,Action beginEdit,Action endEdit)
         {
             if(!studio||!studio.Camera)throw new ArgumentException("Studio camera required.",nameof(studio));
             _avatar=avatar;
             _calibration=calibration??throw new ArgumentNullException(nameof(calibration));
             _sideOffsetCm=sideOffsetCm??throw new ArgumentNullException(nameof(sideOffsetCm));
             _applyPlacement=applyPlacement??throw new ArgumentNullException(nameof(applyPlacement));
+            _beginEdit=beginEdit;_endEdit=endEdit;
 
             // No proxy GameObjects, no layer modifications, no display/stream target changes.
             _viewTexture=new RenderTexture(960,540,24,RenderTextureFormat.ARGB32) {
@@ -84,7 +87,8 @@ namespace Vurst
             _comparisonRequest=new UniversalRenderPipeline.SingleCameraRequest {destination=_comparisonTexture};
 
             Element=new VisualElement { name="physical-camera-viewport" };
-            Element.style.flexGrow=1;
+            Element.focusable=true;
+            Element.style.flexGrow=1;Element.style.flexBasis=0;Element.style.flexShrink=1;
             Element.style.minHeight=0;
             Element.style.minWidth=0;
             Element.style.position=Position.Relative;
@@ -92,7 +96,7 @@ namespace Vurst
             Element.style.overflow=Overflow.Hidden;
             Element.style.display=DisplayStyle.None;
             var image=new Image { image=_viewTexture, scaleMode=ScaleMode.ScaleToFit, pickingMode=PickingMode.Ignore };
-            image.style.flexGrow=1;
+            image.style.flexGrow=1;image.style.flexBasis=0;
             image.style.minHeight=0;image.style.minWidth=0;
             Element.Add(image);
             _overlay=new VisualElement { pickingMode=PickingMode.Ignore };
@@ -154,7 +158,7 @@ namespace Vurst
 
         public void ResetView()
         {
-            _viewYaw=135;_viewPitch=19;_viewDistance=2.55f;
+            _viewYaw=135;_viewPitch=19;_viewDistance=2.55f;_viewPan=Vector3.zero;
             Refresh();
         }
 
@@ -189,7 +193,7 @@ namespace Vurst
         void UpdateView()
         {
             var eye=EyeAnchor();
-            var pivot=eye+new Vector3(0,-.14f,.3f);
+            var pivot=eye+new Vector3(0,-.14f,.3f)+_viewPan;
             var rotation=Quaternion.Euler(_viewPitch,_viewYaw,0);
             _viewCamera.transform.SetPositionAndRotation(pivot+rotation*Vector3.back*_viewDistance,rotation);
         }
@@ -197,6 +201,58 @@ namespace Vurst
         public void SetInputAspect(float aspect)
         {
             _inputAspect=float.IsFinite(aspect)&&aspect>0?Mathf.Clamp(aspect,.1f,10f):0;
+        }
+
+        internal bool HandleShortcut(KeyCode key)
+        {
+            if(key==KeyCode.W)SetMode(0);
+            else if(key==KeyCode.E)SetMode(1);
+            else if(key==KeyCode.Q)SetMode(2);
+            else if(key==KeyCode.F)ResetView();
+            else return false;
+            return true;
+        }
+
+        // Fit translation to two eye rays while keeping chosen rotation and FOV.
+        // This estimates framing at avatar scale, not physical camera distance.
+        internal static bool TryFitEyeRays(Vector3 eyeA,Vector3 eyeB,Vector2 imageA,Vector2 imageB,Quaternion rotation,
+            float hfov,float vfov,out Vector3 camera)
+        {
+            camera=default;
+            if(!float.IsFinite(hfov)||!float.IsFinite(vfov)||hfov<1||hfov>179||vfov<1||vfov>179||
+                !float.IsFinite(imageA.x)||!float.IsFinite(imageA.y)||!float.IsFinite(imageB.x)||!float.IsFinite(imageB.y)||
+                imageA.x<0||imageA.x>1||imageA.y<0||imageA.y>1||imageB.x<0||imageB.x>1||imageB.y<0||imageB.y>1||
+                Vector2.Distance(imageA,imageB)<.015f)return false;
+            var inv=Quaternion.Inverse(rotation);
+            if((inv*(eyeB-eyeA)).x<0){var v=eyeA;eyeA=eyeB;eyeB=v;}
+            if(imageA.x>imageB.x){var v=imageA;imageA=imageB;imageB=v;}
+            float hx=Mathf.Tan(hfov*.5f*Mathf.Deg2Rad),hy=Mathf.Tan(vfov*.5f*Mathf.Deg2Rad);
+            Vector3 Ray(Vector2 point)=>new Vector3((2*point.x-1)*hx,(1-2*point.y)*hy,1);
+            Vector3 a=Ray(imageA),b=Ray(imageB),d=inv*(eyeB-eyeA);
+            float aa=Vector3.Dot(a,a),bb=Vector3.Dot(b,b),ab=Vector3.Dot(a,b),
+                ad=Vector3.Dot(a,d),bd=Vector3.Dot(b,d),det=aa*bb-ab*ab;
+            if(det<1e-6f||d.magnitude<.01f)return false;
+            float za=(-ad*bb+ab*bd)/det,zb=(aa*bd-ab*ad)/det;
+            if(!float.IsFinite(za)||!float.IsFinite(zb)||za<.05f||zb<.05f||
+                (b*zb-a*za-d).magnitude>d.magnitude*.6f)return false;
+            camera=(eyeA-rotation*(a*za)+eyeB-rotation*(b*zb))*.5f;
+            return float.IsFinite(camera.x)&&float.IsFinite(camera.y)&&float.IsFinite(camera.z);
+        }
+
+        internal bool TryEstimatePlacement(SensingSample sample,Rect crop,out Vector3 placement)
+        {
+            placement=default;
+            var model=_avatar?_avatar.Avatar:null;
+            if(!model||sample==null||!sample.Frame.HasFace||sample.Frame.FaceLandmarks.Count<=362||
+                !model.TryGetBoneTransform(HumanBodyBones.LeftEye,out var left)||!left||
+                !model.TryGetBoneTransform(HumanBodyBones.RightEye,out var right)||!right)return false;
+            var points=sample.Frame.FaceLandmarks;
+            Vector2 Eye(int a,int b)=>new Vector2(crop.x+crop.width*(points[a].X+points[b].X)*.5f,
+                crop.y+crop.height*(points[a].Y+points[b].Y)*.5f);
+            if(!TryFitEyeRays(left.position,right.position,Eye(33,133),Eye(362,263),CameraRotation(),
+                _calibration.HorizontalFov,_calibration.VerticalFov,out var world))return false;
+            placement=(world-EyeAnchor())*100f;
+            return placement.x>=-150&&placement.x<=150&&placement.y>=-100&&placement.y<=100&&placement.z>=10&&placement.z<=300;
         }
 
         void UpdateComparison()
@@ -403,7 +459,10 @@ namespace Vurst
         {
             Element.RegisterCallback<PointerDownEvent>(e=>{
                 if(e.target!=Element||_pointer>=0||(e.button!=0&&e.button!=1&&e.button!=2))return;
-                _pointer=e.pointerId;_dragMode=e.button!=0?2:_mode;
+                _pointer=e.pointerId;
+                _dragMode=e.button==2?3:e.altKey&&e.button==1?4:e.altKey||e.button==1?2:_mode;
+                Element.Focus();
+                if(_dragMode<2)_beginEdit?.Invoke();
                 _lastPointer=PointerLocal(e.position);
                 _axis=_dragMode==0?HitAxis(_lastPointer):_dragMode==1?HitRotationRing(_lastPointer):-1;
                 Element.CapturePointer(_pointer);
@@ -422,6 +481,14 @@ namespace Vurst
                     else{angles.x-=d.y*.5f;angles.y+=d.x*.5f;}
                     _applyPlacement(PlacementCm(),angles);
                 }
+                else if(_dragMode==3)
+                {
+                    var basis=_viewCamera.transform.rotation;
+                    float mPerPixel=2*Mathf.Tan(_viewCamera.fieldOfView*.5f*Mathf.Deg2Rad)*_viewDistance/Mathf.Max(1,RenderedRect().height);
+                    _viewPan+=basis*new Vector3(-d.x,d.y,0)*mPerPixel;
+                }
+                else if(_dragMode==4)
+                    _viewDistance=Mathf.Clamp(_viewDistance*Mathf.Exp(-d.y*.015f),.45f,10f);
                 else
                 {
                     _viewYaw=Mathf.Repeat(_viewYaw+d.x*.35f+180,360)-180;
@@ -432,9 +499,9 @@ namespace Vurst
             Element.RegisterCallback<PointerUpEvent>(e=>{
                 if(e.pointerId!=_pointer)return;
                 if(Element.HasPointerCapture(_pointer))Element.ReleasePointer(_pointer);
-                _pointer=-1;_axis=-1;Refresh();e.StopPropagation();
+                _pointer=-1;_axis=-1;_endEdit?.Invoke();Refresh();e.StopPropagation();
             });
-            Element.RegisterCallback<PointerCaptureOutEvent>(_=>{_pointer=-1;_axis=-1;});
+            Element.RegisterCallback<PointerCaptureOutEvent>(_=>{_pointer=-1;_axis=-1;_endEdit?.Invoke();});
             Element.RegisterCallback<WheelEvent>(e=>{
                 _viewDistance=Mathf.Clamp(_viewDistance*Mathf.Exp(e.delta.y*.07f),.45f,10f);
                 Refresh();e.StopPropagation();

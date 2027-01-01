@@ -20,7 +20,7 @@ namespace Vurst
         Label _status, _meter, _renderMetric, _cameraBadge, _micBadge, _spoutBadge, _calibrationState;
         Button _cameraHeaderButton,_micHeaderButton,_spoutHeaderButton,_inspectorToggle;
         Toggle _micToggle,_spoutToggle;
-        VisualElement _inspector;
+        VisualElement _inspector,_keyRoot;
         bool _inspectorVisible=true,_shutdownRequested,_quitReady,_quitInterceptEnabled,_spoutDrainDone;
         int _shutdownFrame;
         bool _shutdownStarted,_spoutFencePending;
@@ -32,6 +32,76 @@ namespace Vurst
         readonly System.Collections.Generic.List<Button> _tabs=new();
         ContextTips _contextTips;
         int _activeTab;
+        // Only reversible framing preferences, never capture/device lifecycle or avatar identity.
+        readonly System.Collections.Generic.List<EditState> _undo=new(),_redo=new();
+        EditState? _editStart;
+        bool _applyingEdit;
+        System.Action<int> _setVirtualGizmoMode;
+        struct EditState
+        {
+            public Vector3 Focus,VirtualAngles,PhysicalPosition,PhysicalAngles;
+            public float VirtualDistance,VirtualFov,ManualHfov,ManualVfov;
+            public bool Orthographic,AutoFov,Mirror;
+            public Rect Crop;
+        }
+        EditState CurrentEdit()=>new EditState{
+            Focus=_camera.Focus, VirtualAngles=new Vector3(_camera.Pitch,_camera.Yaw,_camera.Roll),
+            VirtualDistance=_camera.Distance,VirtualFov=_camera.Fov,Orthographic=_camera.Orthographic,
+            PhysicalPosition=new Vector3(_calibration.SideOffsetCm,_calibration.HeightOffsetCm,_calibration.DistanceCm),
+            PhysicalAngles=new Vector3(_calibration.Pitch,_calibration.Yaw,_calibration.Roll),
+            ManualHfov=_manualHfov,ManualVfov=_manualVfov,AutoFov=_autoFov,Mirror=_calibration.Mirror,Crop=_crop.Bounds
+        };
+        internal void BeginEdit(){if(!_applyingEdit&&_settingsReady&&!_editStart.HasValue)_editStart=CurrentEdit();}
+        internal void EndEdit(){
+            if(!_editStart.HasValue)return;
+            var before=_editStart.Value;_editStart=null;
+            if(before.Equals(CurrentEdit()))return;
+            _undo.Add(before);if(_undo.Count>100)_undo.RemoveAt(0);_redo.Clear();
+        }
+        void Edit(System.Action action){
+            bool own=!_editStart.HasValue; if(own)BeginEdit();
+            try{action();}finally{if(own)EndEdit();}
+        }
+        internal bool UndoEdit(bool redo=false){
+            if(_shutdownRequested||_editStart.HasValue||_cropDragging)return false;
+            var from=redo?_redo:_undo;var to=redo?_undo:_redo;
+            if(from.Count==0)return false;
+            var state=from[from.Count-1];from.RemoveAt(from.Count-1);to.Add(CurrentEdit());
+            _applyingEdit=true;
+            try{
+                _camera.FocusX=state.Focus.x;_camera.Height=state.Focus.y;_camera.FocusZ=state.Focus.z;
+                _camera.Pitch=state.VirtualAngles.x;_camera.Yaw=state.VirtualAngles.y;_camera.Roll=state.VirtualAngles.z;
+                _camera.Distance=state.VirtualDistance;_camera.Fov=state.VirtualFov;_camera.Orthographic=state.Orthographic;
+                SyncCameraFields();
+                _manualHfov=state.ManualHfov;_manualVfov=state.ManualVfov;
+                _autoFov=state.AutoFov;_autoFovToggle.SetValueWithoutNotify(_autoFov);
+                // Reapply current native metadata, not historical device state.
+                _calibration.SetPlacement(state.PhysicalPosition.y,state.PhysicalPosition.z,state.PhysicalAngles.x,state.PhysicalAngles.y,state.PhysicalAngles.z,
+                    _manualHfov,_manualVfov,state.Mirror,state.PhysicalPosition.x);
+                _syncCalibrationFields?.Invoke();UpdateCameraIntrinsics();
+                SetCrop(state.Crop);
+            }finally{_applyingEdit=false;}
+            return true;
+        }
+        static bool TextEditing(VisualElement target){
+            for(var element=target;element!=null;element=element.parent)
+                if(element.ClassListContains("unity-text-input")||element.ClassListContains("unity-base-text-field__input"))return true;
+            return false;
+        }
+        void HandleEditorKeys(KeyDownEvent e){
+            if(_shutdownRequested||TextEditing(e.target as VisualElement))return;
+            if(e.ctrlKey&&!e.altKey&&(e.keyCode==KeyCode.Z||e.keyCode==KeyCode.Y)){
+                if(UndoEdit(e.keyCode==KeyCode.Y||e.shiftKey)){e.StopPropagation();}
+                return;
+            }
+            if(e.ctrlKey||e.altKey||e.shiftKey||e.commandKey)return;
+            if(_activeTab==3&&_physicalViewport!=null&&_physicalViewport.HandleShortcut(e.keyCode)){
+                e.StopPropagation();return;
+            }
+            if(_activeTab==0&&(e.keyCode==KeyCode.W||e.keyCode==KeyCode.E)){
+                _setVirtualGizmoMode?.Invoke(e.keyCode==KeyCode.W?1:0);e.StopPropagation();
+            }
+        }
         FloatField[] _virtualPosition,_virtualRotation;
         DropdownField _projection;
         Slider _fov;
@@ -182,7 +252,7 @@ namespace Vurst
             if(index<0||index>=_pages.Count)return;
             _activeTab=index;
             for(int i=0;i<_pages.Count;i++){_pages[i].style.display=i==index?DisplayStyle.Flex:DisplayStyle.None;_tabs[i].EnableInClassList("selected",i==index);}
-            _contextTips?.Hide();
+            EndEdit();_contextTips?.Hide();
             if(_cropEditing&&index!=2)SetCropEditing(false);
             SyncDiagnostics();RefreshCameraPreview(true);
         }
@@ -218,7 +288,7 @@ namespace Vurst
             var box=Section(parent,"仮想カメラ");
             var title=box.Q<Label>("section");title.RemoveFromHierarchy();
             var titleRow=new VisualElement();titleRow.AddToClassList("section-header");title.style.flexGrow=1;titleRow.Add(title);
-            var reset=IconButton("ic_system_rotate-counterclockwise_01","視点リセット",()=>{_camera.ResetPose();SyncCameraFields();});
+            var reset=IconButton("ic_system_rotate-counterclockwise_01","視点リセット",()=>Edit(()=>{_camera.ResetPose();SyncCameraFields();}));
             reset.AddToClassList("section-reset");titleRow.Add(reset);box.Insert(0,titleRow);
             FloatField[] Coordinates(string label,string name,System.Action<Vector3> change)
             {
@@ -228,16 +298,19 @@ namespace Vurst
                 for(int i=0;i<3;i++)
                 {
                     var field=new FloatField(new[]{"X","Y","Z"}[i]){isDelayed=true};field.AddToClassList("axis-field");result[i]=field;row.Add(field);
-                    field.RegisterValueChangedCallback(_=>{if(!_syncingCamera){change(new Vector3(result[0].value,result[1].value,result[2].value));SyncCameraFields();}});
+                    field.RegisterValueChangedCallback(_=>{if(!_syncingCamera){Edit(()=>{change(new Vector3(result[0].value,result[1].value,result[2].value));SyncCameraFields();});}});
                 }
                 return result;
             }
             _virtualPosition=Coordinates("位置 (m)","virtual-position",v=>_camera.SetPosition(v));
             _virtualRotation=Coordinates("回転 (°)","virtual-rotation",v=>{_camera.Pitch=Mathf.Clamp(v.x,-89,89);_camera.Yaw=Mathf.Repeat(v.y+180,360)-180;_camera.Roll=Mathf.Repeat(v.z+180,360)-180;});
-            _projection=Choice(box,"投影",new[]{"透視","平行"},0);_projection.RegisterValueChangedCallback(e=>{if(!_syncingCamera)_camera.Orthographic=_projection.index==1;});
+            _projection=Choice(box,"投影",new[]{"透視","平行"},0);_projection.RegisterValueChangedCallback(e=>{if(!_syncingCamera)Edit(()=>_camera.Orthographic=_projection.index==1);});
             _contextTips.Attach(box,_projection,"透視は遠近感があり、平行は距離で大きさが変わりません。");
             _fov=new Slider("FOV",15,90){value=_camera.Fov,showInputField=true};box.Add(_fov);
-            _fov.RegisterValueChangedCallback(e=>{if(!_syncingCamera)_camera.Fov=e.newValue;});
+            _fov.RegisterValueChangedCallback(e=>{if(!_syncingCamera)Edit(()=>_camera.Fov=e.newValue);});
+            _fov.RegisterCallback<PointerDownEvent>(_=>BeginEdit(),TrickleDown.TrickleDown);
+            _fov.RegisterCallback<PointerUpEvent>(_=>EndEdit(),TrickleDown.TrickleDown);
+            _fov.RegisterCallback<PointerCaptureOutEvent>(_=>EndEdit());
             _contextTips.Attach(box,_fov,"仮想カメラの垂直画角。小さいほど望遠になります。");
             SyncCameraFields();
         }
@@ -250,8 +323,8 @@ namespace Vurst
             modes.Add(IconButton("ic_system_move_01","移動",()=>Mode(1)));
             modes.Add(IconButton("ic_system_eye_01","拡大縮小",()=>Mode(2)));
             foreach(var b in modes)tools.Add(b);
-            tools.Add(IconButton("ic_system_rotate-counterclockwise_01","リセット",()=>{_camera.ResetPose();SyncCameraFields();}));
-            Mode(0);viewport.Add(tools);
+            tools.Add(IconButton("ic_system_rotate-counterclockwise_01","リセット",()=>Edit(()=>{_camera.ResetPose();SyncCameraFields();})));
+            _setVirtualGizmoMode=Mode;Mode(0);viewport.Add(tools);viewport.focusable=true;
             _orientation=new VisualElement{pickingMode=PickingMode.Ignore};_orientation.AddToClassList("orientation-gizmo");
             _orientation.generateVisualContent+=ctx=>{
                 var pen=ctx.painter2D;var center=new Vector2(_orientation.contentRect.width*.5f,_orientation.contentRect.height*.5f);
@@ -263,7 +336,9 @@ namespace Vurst
             viewport.RegisterCallback<PointerDownEvent>(e=>{
                 if(e.target!=viewport&&e.target is not Image)return;
                 if(e.button!=0&&e.button!=1&&e.button!=2)return;
-                pointer=e.pointerId;mode=e.button==1||e.button==2?1:_gizmoMode;last=e.position;viewport.CapturePointer(pointer);e.StopPropagation();
+                if(pointer>=0)return;
+                mode=e.button==2?1:e.altKey&&e.button==1?2:e.altKey||e.button==1?0:_gizmoMode;
+                pointer=e.pointerId;last=e.position;viewport.Focus();BeginEdit();viewport.CapturePointer(pointer);e.StopPropagation();
             });
             viewport.RegisterCallback<PointerMoveEvent>(e=>{
                 if(e.pointerId!=pointer||!viewport.HasPointerCapture(pointer))return;
@@ -271,9 +346,9 @@ namespace Vurst
                 if(mode==0)_camera.Orbit(d);else if(mode==1)_camera.Pan(d);else _camera.Zoom(-d.y*.015f);
                 SyncCameraFields();e.StopPropagation();
             });
-            viewport.RegisterCallback<PointerUpEvent>(e=>{if(pointer==e.pointerId){viewport.ReleasePointer(pointer);pointer=-1;e.StopPropagation();}});
-            viewport.RegisterCallback<PointerCaptureOutEvent>(_=>pointer=-1);
-            viewport.RegisterCallback<WheelEvent>(e=>{_camera.Zoom(e.delta.y*.07f);SyncCameraFields();e.StopPropagation();});
+            viewport.RegisterCallback<PointerUpEvent>(e=>{if(pointer==e.pointerId){viewport.ReleasePointer(pointer);pointer=-1;EndEdit();e.StopPropagation();}});
+            viewport.RegisterCallback<PointerCaptureOutEvent>(_=>{pointer=-1;EndEdit();});
+            viewport.RegisterCallback<WheelEvent>(e=>{Edit(()=>{_camera.Zoom(e.delta.y*.07f);SyncCameraFields();});e.StopPropagation();});
         }
         void CalibrationControls(VisualElement parent)
         {
@@ -289,7 +364,7 @@ namespace Vurst
             var vfov=Field("垂直FOV",_calibration.VerticalFov,"カメラの垂直画角。内部パラメータを取得できない場合は機種の仕様値を入力します。");_verticalFovField=vfov;vfov.name="physical-vertical-fov";
             var auto=new Toggle("FOV自動取得"){value=_autoFov,name="fov-auto-toggle"};_autoFovToggle=auto;box.Add(auto);_fovSource=new Label("手動");box.Add(_fovSource);
             _contextTips.Attach(box,auto,"実際のカメラが内部パラメータを提供する場合は画角を自動算出します。非対応機種は手動入力できます。");
-            auto.RegisterValueChangedCallback(e=>{_autoFov=e.newValue;UpdateCameraIntrinsics();});
+            auto.RegisterValueChangedCallback(e=>Edit(()=>{_autoFov=e.newValue;UpdateCameraIntrinsics();}));
             var mirror=new Toggle("反転"){value=_calibration.Mirror};box.Add(mirror);
             _syncCalibrationFields=()=>{
                 side.SetValueWithoutNotify(_calibration.SideOffsetCm);height.SetValueWithoutNotify(_calibration.HeightOffsetCm);distance.SetValueWithoutNotify(_calibration.DistanceCm);
@@ -301,11 +376,13 @@ namespace Vurst
                 _calibration.SetPlacement(height.value,distance.value,pitch.value,yaw.value,roll.value,hfov.value,vfov.value,mirror.value,side.value);
                 _syncCalibrationFields();
             }
-            foreach(var f in new[]{side,height,distance,pitch,yaw,roll})f.RegisterValueChangedCallback(_=>Change());
-            hfov.RegisterValueChangedCallback(_=>{if(!_driverFovApplied){_manualHfov=hfov.value;Change();_manualHfov=_calibration.HorizontalFov;}});
-            vfov.RegisterValueChangedCallback(_=>{if(!_driverFovApplied){_manualVfov=vfov.value;Change();_manualVfov=_calibration.VerticalFov;}});
-            mirror.RegisterValueChangedCallback(_=>Change());
+            foreach(var f in new[]{side,height,distance,pitch,yaw,roll})f.RegisterValueChangedCallback(_=>Edit(Change));
+            hfov.RegisterValueChangedCallback(_=>{if(!_driverFovApplied)Edit(()=>{_manualHfov=hfov.value;Change();_manualHfov=_calibration.HorizontalFov;});});
+            vfov.RegisterValueChangedCallback(_=>{if(!_driverFovApplied)Edit(()=>{_manualVfov=vfov.value;Change();_manualVfov=_calibration.VerticalFov;});});
+            mirror.RegisterValueChangedCallback(_=>Edit(Change));
             box.Add(new Button(()=>{pitch.value=_calibration.SuggestedPitch;}){text="配置から傾きを計算"});
+            var estimate=new Button(()=>EstimatePlacement()){text="トラッキングから配置を推定",name="estimate-calibration"};
+            box.Add(estimate);_contextTips.Attach(box,estimate,"検出した両目の位置と大きさから、アバターの配置を概算します。角度と画角は維持します。");
             var neutral=Section(parent,"ニュートラル校正");
             _calibrationState=new Label("未校正");neutral.Add(_calibrationState);
             var row=new VisualElement();row.AddToClassList("row");neutral.Add(row);
@@ -348,6 +425,16 @@ namespace Vurst
             _calibration.SetPlacement(position.y,position.z,rotation.x,rotation.y,rotation.z,_calibration.HorizontalFov,_calibration.VerticalFov,_calibration.Mirror,position.x);
             _syncCalibrationFields?.Invoke();
         }
+        void EstimatePlacement(){
+            var sample=_sensing?.Latest;
+            if(_sensing==null||!_sensing.Active||sample==null||sample.Frame.TimestampSeconds<_cropChangedAt||
+                Time.realtimeSinceStartupAsDouble-sample.Frame.TimestampSeconds>.75||
+                !_physicalViewport.TryEstimatePlacement(sample,_crop.Bounds,out var placement)){
+                SetStatus("推定できません：VRMと新しい顔トラッキングが必要");return;
+            }
+            Edit(()=>ApplyCalibrationPlacement(placement,new Vector3(_calibration.Pitch,_calibration.Yaw,_calibration.Roll)));
+            SetStatus("配置を推定しました");
+        }
         void CropControls(VisualElement tracking)
         {
             var box=Section(tracking,"入力Crop");
@@ -368,7 +455,8 @@ namespace Vurst
             var values=new[]{r.x,r.y,r.width,r.height};
             for(int i=0;i<4;i++)_cropFields[i].SetValueWithoutNotify(Mathf.Round(values[i]*1000)/10);
         }
-        void SetCrop(Rect r)
+        void SetCrop(Rect r)=>Edit(()=>ApplyCrop(r));
+        void ApplyCrop(Rect r)
         {
             var before=_crop.Bounds;
             try{_crop.SetBounds(r);}catch(System.ArgumentException){SyncCropFields();return;}
@@ -509,7 +597,7 @@ namespace Vurst
             Application.targetFrameRate=60;
             _metricStart=Time.realtimeSinceStartupAsDouble;
             var root = GetComponent<UIDocument>().rootVisualElement;
-            root.Clear();
+            root.Clear();_keyRoot=root;root.focusable=true;root.RegisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);
             if (_style) root.styleSheets.Add(_style);
             root.AddToClassList("studio");
             _contextTips=new ContextTips(root);
@@ -532,7 +620,7 @@ namespace Vurst
             var image = new Image { image = _output, scaleMode = ScaleMode.ScaleToFit, pickingMode=PickingMode.Ignore }; image.AddToClassList("frame"); viewport.Add(image);
             var local=new Label("ローカル"){pickingMode=PickingMode.Ignore};local.AddToClassList("local-tag");viewport.Add(local);
             BindGizmo(viewport);
-            _physicalViewport=new PhysicalCameraViewport(_camera,_avatar,_calibration,()=>_calibration.SideOffsetCm,ApplyCalibrationPlacement);
+            _physicalViewport=new PhysicalCameraViewport(_camera,_avatar,_calibration,()=>_calibration.SideOffsetCm,ApplyCalibrationPlacement,BeginEdit,EndEdit);
             preview.Add(_physicalViewport.Element);
             var inspector=new VisualElement(){name="studio-inspector"};_inspector=inspector;inspector.AddToClassList("inspector");body.Add(inspector);
             var scene=Page(inspector,tabs,"シーン","ic_media_video-camera_01",0);
@@ -739,7 +827,7 @@ namespace Vurst
             _smoothing=settings.smoothing;_smoothingControl.SetValueWithoutNotify(settings.smoothing);
             _mic.Gain=settings.micGain;_micGainControl.SetValueWithoutNotify(settings.micGain);
             _cameraDebugToggle.SetValueWithoutNotify(settings.preview);
-            SelectTab(settings.activeTab);SetInspectorVisible(settings.inspectorVisible);SyncDiagnostics();
+            SelectTab(settings.activeTab);SetInspectorVisible(settings.inspectorVisible);SyncDiagnostics();_undo.Clear();_redo.Clear();_editStart=null;
         }
         void FlushSettings()
         {
@@ -954,6 +1042,7 @@ namespace Vurst
         void OnDisable()
         {
             Application.wantsToQuit-=OnWantsToQuit;
+            _keyRoot?.UnregisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);_keyRoot=null;
             FlushSettings();_settingsReady=false;StopCaptureChannels();
             if(_cameraDebugImage!=null)_cameraDebugImage.image=null;
             _cameraDebug?.Dispose();_cameraDebug=null;

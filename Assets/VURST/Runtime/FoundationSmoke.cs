@@ -125,11 +125,67 @@ namespace Vurst
             if(comparisonPanel.style.display.value!=DisplayStyle.None||raw.image!=null)
             {Fail("Comparison remained active outside calibration.");yield break;}
             Debug.Log("VURST_CALIBRATION_COMPARISON_PASS: upright input aspect, calibrated projection, actual render pixels, isolated output, tab visibility");
+            // Exercise the same UI event paths as editable fields and keyboard commands.
+            studio.SelectTab(3);
+            for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
+            var previewBounds=physical.parent.worldBound;
+            if(physical.worldBound.height<80||comparisonPanel.worldBound.height<80||
+                comparisonPanel.worldBound.yMax>previewBounds.yMax+2)
+            {Fail($"Calibration layout overflow: viewer={physical.worldBound.height}, comparison={comparisonPanel.worldBound.height}, bottom={comparisonPanel.worldBound.yMax}, limit={previewBounds.yMax}");yield break;}
+            Debug.Log($"VURST_COMPARISON_LAYOUT_PASS: {Screen.width}x{Screen.height}; both comparison and placement views inside preview bounds");
+            float priorFov=fovH.value;fovH.value=priorFov+5;
+            VisualElement keyTarget=physical;
+            keyTarget.Focus();yield return null;
+            void Key(KeyCode code,EventModifiers modifiers=EventModifiers.None){
+                using var ev=KeyDownEvent.GetPooled('\0',code,modifiers);
+                ev.target=keyTarget;keyTarget.SendEvent(ev);
+            }
+            Key(KeyCode.E);
+            if(!physical.Query<Button>(className:"physical-gizmo-mode").ToList()[1].ClassListContains("selected"))
+            {Fail("Physical E shortcut failed.");yield break;}
+            Key(KeyCode.W);
+            if(!physical.Query<Button>(className:"physical-gizmo-mode").ToList()[0].ClassListContains("selected"))
+            {Fail("Physical W shortcut failed.");yield break;}
+            Key(KeyCode.Z,EventModifiers.Control);
+            if(Mathf.Abs(fovH.value-priorFov)>.01f){Fail("Ctrl+Z shortcut failed.");yield break;}
+            Key(KeyCode.Z,EventModifiers.Control|EventModifiers.Shift);
+            if(Mathf.Abs(fovH.value-priorFov-5)>.01f)
+            {Fail("Calibration field undo/redo failed.");yield break;}
+            studio.SelectTab(0);
+            keyTarget=root.Q(className:"viewport");keyTarget.Focus();yield return null;
+            var priorPosition=rig.Position;
+            studio.BeginEdit();rig.Pan(new Vector2(40,20));rig.Pan(new Vector2(40,20));studio.EndEdit();
+            var changedPosition=rig.Position;
+            Key(KeyCode.Z,EventModifiers.Control);
+            if(Vector3.Distance(priorPosition,changedPosition)<.01f||Vector3.Distance(priorPosition,rig.Position)>.001f)
+            {Fail("Grouped drag undo failed.");yield break;}
+            Key(KeyCode.Y,EventModifiers.Control);
+            if(Vector3.Distance(changedPosition,rig.Position)>.001f)
+            {Fail("Grouped drag undo/redo failed.");yield break;}
+            studio.UndoEdit();
+            studio.SelectTab(3);fovH.value=priorFov;
+            if(studio.UndoEdit(true)){Fail("Redo branch was not cleared after fresh edit.");yield break;}
+            studio.SelectTab(2);
+            Debug.Log("VURST_EDIT_HISTORY_PASS: field undo/redo, grouped drag, redo invalidation");
+            var knownCamera=new Vector3(.1f,1.6f,.7f);
+            var knownRotation=Quaternion.Euler(-9,180,0);
+            var eye1=new Vector3(-.035f,1.5f,0);var eye2=new Vector3(.035f,1.5f,0);
+            Vector2 ProjectEye(Vector3 eye){
+                var rel=Quaternion.Inverse(knownRotation)*(eye-knownCamera);
+                return new Vector2(.5f+.5f*rel.x/(rel.z*Mathf.Tan(35*Mathf.Deg2Rad)),.5f-.5f*rel.y/(rel.z*Mathf.Tan(21.5f*Mathf.Deg2Rad)));
+            }
+            if(!PhysicalCameraViewport.TryFitEyeRays(eye1,eye2,ProjectEye(eye1),ProjectEye(eye2),knownRotation,70,43,out var fit)||
+                Vector3.Distance(fit,knownCamera)>.002f||
+                PhysicalCameraViewport.TryFitEyeRays(eye1,eye2,Vector2.one*.5f,Vector2.one*.5f,knownRotation,70,43,out _))
+            {Fail("Eye-ray framing estimation failed.");yield break;}
+            Debug.Log("VURST_CALIBRATION_ESTIMATE_PASS: recover synthetic camera translation, reject degenerate landmarks");
             var cropWidth=root.Q<FloatField>("crop-field-2");
             if(cropWidth==null){Fail("Crop control missing.");yield break;}
             cropWidth.value=50;
             if(Math.Abs(studio.CropBounds.width-.5f)>.01f)
             {Fail("Crop control not connected.");yield break;}
+            if(!studio.UndoEdit()||studio.CropBounds!=new Rect(0,0,1,1)||!studio.UndoEdit(true)||Mathf.Abs(studio.CropBounds.width-.5f)>.01f)
+            {Fail("Crop undo/redo failed.");yield break;}
             cropWidth.value=100;
             if(studio.CropBounds!=new Rect(0,0,1,1))
             {Fail("Crop full-frame reset failed.");yield break;}

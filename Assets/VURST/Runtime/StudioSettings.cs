@@ -18,6 +18,8 @@ namespace Vurst
         public int bodyMode=-1; // -1 migrates the previous boolean setting.
         public bool head=true,gaze=true,blink=true,hands=true,body=false,bodyHeadNeck=true,smile=true,gazeInvertX=false,gazeInvertY=false;
         public float gazeGain=.65f,gazeDeadZone=.04f,smileGain=1,poseStability=.7f;
+        public int trackingTuningVersion;
+        public TrackingTuning trackingTuning;
         public Vector4 inputAdjustment=new Vector4(0,1,1,1);
         public Color background=new Color(.12f,.15f,.18f,1);
         public Vector3 virtualFocus=new Vector3(0,.92f,0),virtualAngles=new Vector3(0,180,0);
@@ -44,7 +46,12 @@ namespace Vurst
             virtualFocus=new Vector3(Valid(virtualFocus.x,0,-100,100),Valid(virtualFocus.y,.92f,-100,100),Valid(virtualFocus.z,0,-100,100));
             virtualAngles=new Vector3(Valid(virtualAngles.x,0,-89,89),Valid(virtualAngles.y,180,-180,180),Valid(virtualAngles.z,0,-180,180));
             virtualDistance=Valid(virtualDistance,3.35f,.45f,12);virtualFov=Valid(virtualFov,32,15,90);
-            smoothing=Valid(smoothing,25,5,50);poseStability=Valid(poseStability,.7f,0,1);micGain=Valid(micGain,12,1,40);
+            smoothing=Valid(smoothing,25,5,50);poseStability=Valid(poseStability,.7f,0,1);
+            trackingTuning??=TrackingTuning.FromLegacy(smoothing,poseStability);
+            trackingTuning.Sanitize();trackingTuningVersion=1;
+            // Maintain a meaningful legacy representation without letting it override regional settings.
+            smoothing=TrackingTuning.Response(trackingTuning.torso);poseStability=TrackingTuning.Stability(trackingTuning.torso);
+            micGain=Valid(micGain,12,1,40);
             gazeGain=Valid(gazeGain,.65f,0,2);gazeDeadZone=Valid(gazeDeadZone,.04f,0,.3f);smileGain=Valid(smileGain,1,0,2);
             inputAdjustment=CameraImageAdjustments.Sanitize(inputAdjustment);
             background=new Color(Valid(background.r,.12f,0,1),Valid(background.g,.15f,0,1),Valid(background.b,.18f,0,1),1);
@@ -69,6 +76,8 @@ namespace Vurst
                 if(info.Length>1024*1024)return settings;
                 JsonUtility.FromJsonOverwrite(File.ReadAllText(path),settings);
                 if(settings.version!=1)return new StudioSettings();
+                // Unity may instantiate a missing nested serializable object. Use an explicit migration marker.
+                if(settings.trackingTuningVersion<1)settings.trackingTuning=null;
                 settings.Sanitize();
                 return settings;
             }

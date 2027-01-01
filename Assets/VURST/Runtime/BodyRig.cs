@@ -63,7 +63,7 @@ namespace Vurst
         readonly List<Segment> _segments=new();
         readonly Transform _root;
         Torso _hips,_chest,_neck,_head;
-        readonly BodyLandmarkStabilizer _stabilizer=new();
+        readonly BodyLandmarkStabilizer _stabilizer=new(),_headStabilizer=new(),_armStabilizer=new(),_legStabilizer=new();
         Quaternion _neckRest,_headRest,_neckReference,_headReference;
         bool _hasNeckReference,_hasHeadReference,_active;
         public bool OwnsHead {get;private set;}
@@ -150,22 +150,28 @@ namespace Vurst
             if(up.sqrMagnitude<.9f)return false;
             basis=Quaternion.LookRotation(front,up);return true;
         }
-        public void Apply(SensingSample sample,CameraCalibration calibration,float dt,float smoothing,BodyTrackingMode mode=BodyTrackingMode.Full,bool headNeck=true,float stability=.7f)
+        public void Apply(SensingSample sample,CameraCalibration calibration,float dt,float smoothing,BodyTrackingMode mode=BodyTrackingMode.Full,bool headNeck=true,float stability=.7f,TrackingTuning tuning=null)
         {
             if(mode==BodyTrackingMode.Off){
                 if(_active){_hips?.Reset();_chest?.Reset();_neck?.Reset();_head?.Reset();foreach(var s in _segments)s.Reset();
-                    _stabilizer.Clear();ResetHeadReference();}
+                    _stabilizer.Clear();_headStabilizer.Clear();_armStabilizer.Clear();_legStabilizer.Clear();ResetHeadReference();}
                 _active=false;OwnsHead=NeckTracked=false;HeadAngles=Vector3.zero;return;
             }
-            _active=true;_stabilizer.Update(sample,dt<=0?0:stability);
+            _active=true;
+            float Strength(float preference)=>dt<=0?0:tuning==null?stability:TrackingTuning.Stability(preference);
+            float Blend(float preference)=>dt<=0?1:tuning==null?1-Mathf.Exp(-Mathf.Max(1,smoothing)*dt):TrackingTuning.Blend(preference,dt);
+            _stabilizer.Update(sample,Strength(tuning?.torso??0));
+            _headStabilizer.Update(sample,Strength(tuning?.head??0));
+            _armStabilizer.Update(sample,Strength(tuning?.arms??0));
+            _legStabilizer.Update(sample,Strength(tuning?.legs??0));
             var body=sample?.Frame.Body;
-            float blend=dt<=0?1:1-Mathf.Exp(-Mathf.Max(1,smoothing)*dt);
+            float blend=Blend(tuning?.torso??0),headBlend=Blend(tuning?.head??0),armBlend=Blend(tuning?.arms??0),legBlend=Blend(tuning?.legs??0);
             bool mirror=calibration?.Mirror??false;
             Quaternion mount=calibration==null?Quaternion.identity:Quaternion.Euler(calibration.Pitch,calibration.Yaw,calibration.Roll);
-            Vector3? P(BodyLandmark key)
+            Vector3? P(BodyLandmark key,BodyLandmarkStabilizer filter=null)
             {
                 if(body==null)return null;
-                var filtered=_stabilizer.Point(mirror?Swap(key):key);
+                var filtered=(filter??_stabilizer).Point(mirror?Swap(key):key);
                 if(!filtered.HasValue)return null;
                 var p=filtered.Value;
                 return _root.TransformDirection(mount*new Vector3(mirror?p.x:-p.x,-p.y,-p.z));
@@ -189,13 +195,14 @@ namespace Vurst
             _chest?.Apply(chest,dt,blend,estimated);
             if(headNeck)
             {
-                Vector3? le=P(BodyLandmark.LeftEar),re=P(BodyLandmark.RightEar),nose=P(BodyLandmark.Nose),
-                    eyeL=P(BodyLandmark.LeftEye),eyeR=P(BodyLandmark.RightEye);
+                Vector3? le=P(BodyLandmark.LeftEar,_headStabilizer),re=P(BodyLandmark.RightEar,_headStabilizer),nose=P(BodyLandmark.Nose,_headStabilizer),
+                    eyeL=P(BodyLandmark.LeftEye,_headStabilizer),eyeR=P(BodyLandmark.RightEye,_headStabilizer),
+                    headLs=P(BodyLandmark.LeftShoulder,_headStabilizer),headRs=P(BodyLandmark.RightShoulder,_headStabilizer);
                 Vector3? eyes=eyeL.HasValue&&eyeR.HasValue?(eyeL.Value+eyeR.Value)*.5f:null;
                 Vector3? earCenter=le.HasValue&&re.HasValue?(le.Value+re.Value)*.5f:eyes;
                 Quaternion? neckTarget=null;
-                if(earCenter.HasValue&&ls.HasValue&&rs.HasValue&&
-                    TryBasis(rs.Value-ls.Value,earCenter.Value-(ls.Value+rs.Value)*.5f,out var neckMeasured))
+                if(earCenter.HasValue&&headLs.HasValue&&headRs.HasValue&&
+                    TryBasis(headRs.Value-headLs.Value,earCenter.Value-(headLs.Value+headRs.Value)*.5f,out var neckMeasured))
                 {
                     var relative=Quaternion.Inverse(_root.rotation)*neckMeasured;
                     if(!_hasNeckReference){_neckReference=relative;_hasNeckReference=true;}
@@ -203,25 +210,26 @@ namespace Vurst
                     neckTarget=_root.rotation*Quaternion.RotateTowards(_neckRest,desired,40);
                 }
                 NeckTracked=neckTarget.HasValue;
-                _neck?.Apply(neckTarget,dt,blend,true);
+                _neck?.Apply(neckTarget,dt,headBlend,true);
                 if(_head!=null&&le.HasValue&&re.HasValue&&nose.HasValue&&TryHeadBasis(le.Value,re.Value,nose.Value,eyes,out var measured))
                 {
                     var relative=Quaternion.Inverse(_root.rotation)*measured;
                     if(!_hasHeadReference){_headReference=relative;_hasHeadReference=true;}
                     var delta=relative*Quaternion.Inverse(_headReference);
                     delta=Quaternion.RotateTowards(Quaternion.identity,delta,85);
-                    _head.Apply(_root.rotation*delta*_headRest,dt,blend);
+                    _head.Apply(_root.rotation*delta*_headRest,dt,headBlend);
                     OwnsHead=true;HeadAngles=delta.eulerAngles;
                 }
                 else OwnsHead=_head?.Hold(dt)??false;
                 if(!OwnsHead)HeadAngles=Vector3.zero;
             }
             else{
-                _neck?.Apply(null,dt,blend,true);OwnsHead=NeckTracked=false;HeadAngles=Vector3.zero;ResetHeadReference();
+                _neck?.Apply(null,dt,headBlend,true);OwnsHead=NeckTracked=false;HeadAngles=Vector3.zero;ResetHeadReference();
             }
             foreach(var s in _segments){
                 if(mode==BodyTrackingMode.Upper&&!s.Arm){s.Reset();continue;}
-                var a=P(s.A);var b=P(s.B);s.Apply(a.HasValue&&b.HasValue?b.Value-a.Value:null,_root,dt,blend);
+                var filter=s.Arm?_armStabilizer:_legStabilizer;
+                var a=P(s.A,filter);var b=P(s.B,filter);s.Apply(a.HasValue&&b.HasValue?b.Value-a.Value:null,_root,dt,s.Arm?armBlend:legBlend);
             }
         }
     }

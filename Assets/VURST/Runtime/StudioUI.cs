@@ -119,7 +119,7 @@ namespace Vurst
         DropdownField _smileShapeChoice;
         string _smileShape="";
         float _smileGain=1;
-        float _smoothing=25;
+        TrackingTuning _trackingTuning=new();
         PhysicalCameraViewport _physicalViewport;
         VisualElement _virtualViewport,_diagnosticRow,_cameraPreviewSurface,_cropLayer;
         System.Action _syncCalibrationFields;
@@ -150,8 +150,8 @@ namespace Vurst
         FloatField _horizontalFovField,_verticalFovField;
         bool _autoFov=true,_driverFovApplied;
         Toggle _autoFovToggle;
-        Slider _smoothingControl,_stabilityControl,_micGainControl;
-        float _poseStability=.7f;
+        Slider _micGainControl;
+        SliderInt _headResponse,_gazeResponse,_expressionResponse,_torsoResponse,_armResponse,_fingerResponse,_legResponse;
         DropdownField _outputRateChoice,_sensingRateChoice;
         string _preferredDeviceId="",_loadedAvatarPath="",_settingsPath,_lastSettingsJson;
         bool _refreshingDevices,_settingsEnabled,_settingsReady;
@@ -973,8 +973,20 @@ namespace Vurst
             channels.Add(_gazeInvertX);channels.Add(_gazeInvertY);
             _gazeInvertX.RegisterValueChangedCallback(e=>_calibration.InvertGazeX=e.newValue);
             _gazeInvertY.RegisterValueChangedCallback(e=>_calibration.InvertGazeY=e.newValue);
-            _smoothingControl=AddSlider(channels,"応答速度",5,50,25,v=>_smoothing=v,"高くすると動きが速く追従し、低くすると滑らかになります。");
-            _stabilityControl=AddSlider(channels,"揺れ抑制",0,100,70,v=>_poseStability=v/100f,"ボディ検出点の細かな揺れを抑えます。速い動きには追従するよう補正します。");
+            var tuning=Section(tracking,"追従調整（安定 ↔ 追従）");
+            SliderInt Region(string label,string id,System.Action<float> setter){
+                var slider=new SliderInt(label,0,100){name=id,value=Mathf.RoundToInt(TrackingTuning.Default*100),showInputField=true};
+                slider.RegisterValueChangedCallback(e=>setter(e.newValue/100f));tuning.Add(slider);
+                _contextTips.Attach(tuning,slider,"左は安定重視、右は素早い追従。揺れ抑制と反応速度を連動させます。");
+                return slider;
+            }
+            _headResponse=Region("首・頭","response-head",v=>_trackingTuning.head=v);
+            _gazeResponse=Region("視線","response-gaze",v=>_trackingTuning.gaze=v);
+            _expressionResponse=Region("表情","response-expression",v=>_trackingTuning.expression=v);
+            _torsoResponse=Region("胴体","response-torso",v=>_trackingTuning.torso=v);
+            _armResponse=Region("腕","response-arms",v=>_trackingTuning.arms=v);
+            _fingerResponse=Region("手指","response-fingers",v=>_trackingTuning.fingers=v);
+            _legResponse=Region("脚","response-legs",v=>_trackingTuning.legs=v);
             CalibrationControls(calibration);
             side=Section(tracking,"計測");
             _performance=new Label("計測待ち");_performance.style.whiteSpace=WhiteSpace.Normal;side.Add(_performance);
@@ -1073,10 +1085,10 @@ namespace Vurst
                 physicalPosition=new Vector3(_calibration.SideOffsetCm,_calibration.HeightOffsetCm,_calibration.DistanceCm),
                 physicalAngles=new Vector3(_calibration.Pitch,_calibration.Yaw,_calibration.Roll),
                 manualHorizontalFov=_manualHfov,manualVerticalFov=_manualVfov,crop=_crop.Bounds,
-                head=_headChannel.value,gaze=_gazeChannel.value,blink=_blinkChannel.value,hands=_handChannel.value,body=BodyMode!=BodyTrackingMode.Off,bodyMode=(int)BodyMode,bodyHeadNeck=_bodyHeadNeck.value,poseStability=_poseStability,smile=_smileChannel.value,
+                head=_headChannel.value,gaze=_gazeChannel.value,blink=_blinkChannel.value,hands=_handChannel.value,body=BodyMode!=BodyTrackingMode.Off,bodyMode=(int)BodyMode,bodyHeadNeck=_bodyHeadNeck.value,trackingTuning=_trackingTuning.Clone(),smile=_smileChannel.value,
                 gazeGain=_calibration.GazeGain,gazeDeadZone=_calibration.GazeDeadZone,gazeInvertX=_calibration.InvertGazeX,gazeInvertY=_calibration.InvertGazeY,
                 smileGain=_smileGain,smileShape=_smileShape,inputAdjustment=_inputAdjustment.Values,
-                smoothing=_smoothing,micGain=_micGainControl.value
+                micGain=_micGainControl.value
             };
         }
         internal void RestoreSettings(StudioSettings settings)
@@ -1104,7 +1116,7 @@ namespace Vurst
             _calibration.SetPlacement(settings.physicalPosition.y,settings.physicalPosition.z,settings.physicalAngles.x,settings.physicalAngles.y,settings.physicalAngles.z,_manualHfov,_manualVfov,settings.mirror,settings.physicalPosition.x);
             _calibration.ResetNeutral();_calibrationState.text="未校正";_syncCalibrationFields?.Invoke();UpdateCameraIntrinsics();
             SetCrop(settings.crop);
-            _headChannel.SetValueWithoutNotify(settings.head);_bodyHeadNeck.SetValueWithoutNotify(settings.bodyHeadNeck);_poseStability=settings.poseStability;_stabilityControl.SetValueWithoutNotify(settings.poseStability*100);_gazeChannel.SetValueWithoutNotify(settings.gaze);
+            _headChannel.SetValueWithoutNotify(settings.head);_bodyHeadNeck.SetValueWithoutNotify(settings.bodyHeadNeck);_gazeChannel.SetValueWithoutNotify(settings.gaze);
             _blinkChannel.SetValueWithoutNotify(settings.blink);_handChannel.SetValueWithoutNotify(settings.hands);_bodyModeChoice.SetValueWithoutNotify(_bodyModeChoice.choices[SensingProvider.BodyAvailable(_models)?settings.bodyMode:0]);
             _smileShape=settings.smileShape;_smileChannel.SetValueWithoutNotify(settings.smile);_smileGain=settings.smileGain;_smileGainControl.SetValueWithoutNotify(settings.smileGain);
             _calibration.GazeGain=settings.gazeGain;_gazeGainControl.SetValueWithoutNotify(settings.gazeGain);
@@ -1112,7 +1124,11 @@ namespace Vurst
             _calibration.InvertGazeX=settings.gazeInvertX;_gazeInvertX.SetValueWithoutNotify(settings.gazeInvertX);
             _calibration.InvertGazeY=settings.gazeInvertY;_gazeInvertY.SetValueWithoutNotify(settings.gazeInvertY);
             ApplyInputAdjustment(settings.inputAdjustment);
-            _smoothing=settings.smoothing;_smoothingControl.SetValueWithoutNotify(settings.smoothing);
+            _trackingTuning=settings.trackingTuning.Clone();
+            _headResponse.SetValueWithoutNotify(Mathf.RoundToInt(_trackingTuning.head*100));_gazeResponse.SetValueWithoutNotify(Mathf.RoundToInt(_trackingTuning.gaze*100));
+            _expressionResponse.SetValueWithoutNotify(Mathf.RoundToInt(_trackingTuning.expression*100));_torsoResponse.SetValueWithoutNotify(Mathf.RoundToInt(_trackingTuning.torso*100));
+            _armResponse.SetValueWithoutNotify(Mathf.RoundToInt(_trackingTuning.arms*100));_fingerResponse.SetValueWithoutNotify(Mathf.RoundToInt(_trackingTuning.fingers*100));
+            _legResponse.SetValueWithoutNotify(Mathf.RoundToInt(_trackingTuning.legs*100));
             _mic.Gain=settings.micGain;_micGainControl.SetValueWithoutNotify(settings.micGain);
             _cameraDebugToggle.SetValueWithoutNotify(settings.preview);
             SelectTab(settings.activeTab);SetInspectorVisible(settings.inspectorVisible);SyncDiagnostics();_undo.Clear();_redo.Clear();_editStart=null;
@@ -1440,7 +1456,7 @@ namespace Vurst
             _contextTips?.Dispose();_contextTips=null;
             _sensing?.Dispose();
             _sensing=null;
-            if(_trackingWasActive&&_avatar&&_mic){_avatar.ApplyFace(default,_mic.Active);_avatar.ApplyHands(null);_avatar.ApplyBody(null,_calibration,0,_smoothing,BodyTrackingMode.Off);}
+            if(_trackingWasActive&&_avatar&&_mic){_avatar.ApplyFace(default,_mic.Active);_avatar.ApplyHands(null);_avatar.ApplyBody(null,_calibration,0,25,BodyTrackingMode.Off);}
             _trackingWasActive=false;
             _capture?.Dispose();
             _capture = null;
@@ -1522,12 +1538,13 @@ namespace Vurst
                 if(!trackingActive||sample==null||now-sample.Frame.TimestampSeconds>.75||sample.Frame.TimestampSeconds<_cropChangedAt)sample=null;
                 var target=_faceCorrespondence.Apply(FacePose.From(sample,_calibration),sample);
                 target=target.WithChannels(_headChannel.value,_gazeChannel.value,_blinkChannel.value,_smileChannel.value,_smileGain);
-                if(sample?.Frame.HasFace==true)target=target.StabilizeOrientation(_smoothedFace,_poseStability,_headChannel.value,_gazeChannel.value);
-                float t=sample==null?1:1-Mathf.Exp(-_smoothing*Time.unscaledDeltaTime);
-                _smoothedFace=FacePose.Blend(_smoothedFace,target,t);
-                _avatar.ApplyBody(sample,_calibration,Time.unscaledDeltaTime,_smoothing,trackingActive?BodyMode:BodyTrackingMode.Off,_bodyHeadNeck.value,_poseStability);
-                _avatar.ApplyFace(_smoothedFace,_mic.Active,trackingActive&&BodyMode!=BodyTrackingMode.Off&&sample?.Frame.HasFace==true&&_headChannel.value);
-                _avatar.ApplyHands(_handChannel.value?sample:null,Time.unscaledDeltaTime);
+                if(sample?.Frame.HasFace==true)target=target.StabilizeOrientation(_smoothedFace,TrackingTuning.Stability(_trackingTuning.head),TrackingTuning.Stability(_trackingTuning.gaze),_headChannel.value,_gazeChannel.value);
+                float dt=sample==null?0:Time.unscaledDeltaTime;
+                _smoothedFace=FacePose.Blend(_smoothedFace,target,
+                    TrackingTuning.Blend(_trackingTuning.head,dt),TrackingTuning.Blend(_trackingTuning.gaze,dt),TrackingTuning.Blend(_trackingTuning.expression,dt));
+                _avatar.ApplyBody(sample,_calibration,Time.unscaledDeltaTime,25,trackingActive?BodyMode:BodyTrackingMode.Off,_bodyHeadNeck.value,.7f,_trackingTuning);
+                _avatar.ApplyFace(_smoothedFace,_mic.Active,trackingActive&&BodyMode!=BodyTrackingMode.Off&&sample?.Frame.HasFace==true&&_headChannel.value,TrackingTuning.Response(_trackingTuning.head));
+                _avatar.ApplyHands(_handChannel.value?sample:null,Time.unscaledDeltaTime,TrackingTuning.Response(_trackingTuning.fingers),TrackingTuning.Stability(_trackingTuning.fingers));
                 _pacing.Tracking(FramePacingWindow.Elapsed(poseStart));
             }
             // Poll inference completion independently of capture cadence, so the overlay and

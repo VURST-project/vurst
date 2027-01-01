@@ -134,13 +134,13 @@ namespace Vurst
         internal bool BodyNeckTracked=>_bodyRig?.NeckTracked??false;
         internal Vector3 BodyHeadAngles=>_bodyRig?.HeadAngles??Vector3.zero;
         internal void ResetBodyHeadReference()=>_bodyRig?.ResetHeadReference();
-        public void ApplyBody(SensingSample sample,CameraCalibration calibration,float deltaTime,float smoothing,BodyTrackingMode mode=BodyTrackingMode.Full,bool headNeck=true,float stability=.7f)
+        public void ApplyBody(SensingSample sample,CameraCalibration calibration,float deltaTime,float smoothing,BodyTrackingMode mode=BodyTrackingMode.Full,bool headNeck=true,float stability=.7f,TrackingTuning tuning=null)
         {
             if(!Avatar)return;BindHead();
             if(_bodyRig==null){if(mode==BodyTrackingMode.Off)return;_bodyRig=new BodyRig(Avatar);}
-            _bodyRig.Apply(sample,calibration,deltaTime,smoothing,mode,headNeck,stability);
+            _bodyRig.Apply(sample,calibration,deltaTime,smoothing,mode,headNeck,stability,tuning);
         }
-        public void ApplyFace(FacePose pose, bool microphoneOwnsMouth,bool compensateBody=false)
+        public void ApplyFace(FacePose pose, bool microphoneOwnsMouth,bool compensateBody=false,float headResponse=12)
         {
             if (!Avatar) return;
             var expression = Avatar.Runtime.Expression;
@@ -162,7 +162,7 @@ namespace Vurst
                         Quaternion.Inverse(_trackedHead.parent.rotation)*Avatar.transform.rotation*_headRootNeutral*pose.Rotation:
                         _neutralHead*pose.Rotation;
                     if(_faceHeadTakingOver){
-                        _trackedHead.localRotation=Quaternion.Slerp(_trackedHead.localRotation,goal,1-Mathf.Exp(-12*Time.unscaledDeltaTime));
+                        _trackedHead.localRotation=Quaternion.Slerp(_trackedHead.localRotation,goal,1-Mathf.Exp(-headResponse*Time.unscaledDeltaTime));
                         if(Quaternion.Angle(_trackedHead.localRotation,goal)<.2f)_faceHeadTakingOver=false;
                     }
                     else _trackedHead.localRotation=goal;
@@ -182,7 +182,7 @@ namespace Vurst
             }
         }
 
-        public void ApplyHands(SensingSample sample,float deltaTime=0)
+        public void ApplyHands(SensingSample sample,float deltaTime=0,float response=25,float stability=0)
         {
             if(!Avatar)return;
             if(_handRig==null)
@@ -190,7 +190,7 @@ namespace Vurst
                 if(sample==null)return;
                 _handRig=new HandRig(Avatar);
             }
-            _handRig.Apply(sample,deltaTime);
+            _handRig.Apply(sample,deltaTime,response,stability);
         }
 
         void OnDestroy() { _disposed = true;_smileRig?.Dispose(); }

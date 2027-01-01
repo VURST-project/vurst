@@ -21,10 +21,10 @@ namespace Vurst
         internal void Update(SensingSample sample,float strength)
         {
             strength=Mathf.Clamp01(strength);
-            if(ReferenceEquals(_last,sample)&&Mathf.Abs(strength-_strength)<.001f)return;
+            if(ReferenceEquals(_last,sample))return;
             if(sample?.Frame.Body==null){_last=sample;foreach(var p in _points)p.Valid=false;return;}
             var time=sample.Frame.TimestampSeconds;
-            bool reset=_strength<0||Mathf.Abs(strength-_strength)>.001f||
+            bool reset=_strength<0||
                 time<=_timestamp||time-_timestamp>.5;
             _last=sample;_strength=strength;_timestamp=time;
             for(int i=0;i<_points.Length;i++)

@@ -85,6 +85,7 @@ Label { color: #f2f0eb; }
 .inspector-toggle { width: 30px; height: 28px; align-self: center; margin: 0 5px 0 0; padding: 3px; }
 .inspector-toggle .ui-icon { margin-right: 0; }
 
-.diagnostic-row.calibration-comparison { flex-grow: 1; flex-basis: 0; min-height: 0; }
-.diagnostic-row.calibration-comparison > .camera-debug-panel { height: auto; min-height: 0; min-width: 0; }
+.diagnostic-row.calibration-comparison { flex-grow: 1; flex-basis: 0; flex-shrink: 1; min-height: 0; }
+.diagnostic-row.calibration-comparison > .camera-debug-panel { height: auto; min-height: 0; min-width: 0; overflow: hidden; }
+.diagnostic-row.calibration-comparison .camera-preview-surface, .diagnostic-row.calibration-comparison .camera-debug-image { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-height: 0; min-width: 0; }
 #calibration-comparison-panel { margin-left: 8px; }

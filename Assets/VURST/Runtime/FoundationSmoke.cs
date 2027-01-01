@@ -188,8 +188,13 @@ namespace Vurst
             if(Vector3.Distance(rig.Focus,new Vector3(0,.92f,0))>.001f)
             {Fail("Scene F did not frame the avatar reference.");yield break;}
             var handTool=keyTarget.Q<Button>("scene-hand");var frameTool=keyTarget.Q<Button>("scene-frame");
-            if(handTool?.Q<Label>()==null||frameTool?.Q<Label>()==null||handTool.worldBound.width<50||frameTool.worldBound.width<50)
-            {Fail("Scene hand/frame commands are not visibly labelled.");yield break;}
+            bool CompactTool(Button button,string key)
+            {
+                return button!=null&&button.Q("scene-tool-icon")!=null&&button.Q<Label>("scene-tool-key")?.text==key&&
+                    !string.IsNullOrEmpty(button.tooltip)&&button.worldBound.width>=28&&button.worldBound.width<=38;
+            }
+            if(!CompactTool(handTool,"Q")||!CompactTool(frameTool,"F"))
+            {Fail("Scene hand/frame icon or shortcut badge missing.");yield break;}
             // Dispatch right-button UI events in both projections. No desktop input injection.
             void RightButton(VisualElement view,bool down)
             {
@@ -267,8 +272,9 @@ namespace Vurst
             for(int i=0;i<6;i++)if(calibrationAxes.HitAxis(calibrationAxes.Endpoint(i))!=i)
             {Fail("Calibration direction axis hit target is ambiguous.");yield break;}
 
-            if(physical.Q<Button>("calibration-hand")?.Q<Label>()==null||physical.Q<Button>("calibration-frame")?.Q<Label>()==null)
-            {Fail("Calibration hand/frame labels missing.");yield break;}
+            if(!CompactTool(physical.Q<Button>("calibration-hand"),"Q")||!CompactTool(physical.Q<Button>("calibration-frame"),"F")||
+                !CompactTool(physical.Q<Button>("calibration-move"),"W")||!CompactTool(physical.Q<Button>("calibration-rotate"),"E"))
+            {Fail("Calibration icon or shortcut badge missing.");yield break;}
             calibrationAxes.SelectAxis(1);calibrationAxes.ToggleProjection();
             RightButton(physical,true);bool calibrationFlight=comparison.Flying;RightButton(physical,false);
             if(!calibrationFlight||comparison.Flying){Fail("Calibration orthographic flight did not enter/exit.");yield break;}
@@ -286,6 +292,9 @@ namespace Vurst
             {
                 string dir=previewArgs[overlayPreviewIndex+1];System.IO.Directory.CreateDirectory(dir);
                 var overlayMarker=GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                var previewMaterial=new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+                previewMaterial.SetColor("_BaseColor",new Color(.42f,.48f,.54f,1));
+                overlayMarker.GetComponent<Renderer>().sharedMaterial=previewMaterial;
                 overlayMarker.transform.position=new Vector3(0,.9f,0);
                 overlayMarker.transform.localScale=new Vector3(.66f,.85f,.5f);
                 for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
@@ -303,7 +312,7 @@ namespace Vurst
                 CaptureOverlay("calibration.png");studio.SelectTab(0);
                 for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
                 CaptureOverlay("scene.png");panelSettings.targetTexture=originalTarget;
-                Destroy(target);Destroy(overlayMarker);
+                Destroy(target);Destroy(overlayMarker);Destroy(previewMaterial);
                 yield return null;
             }
             studio.SelectTab(2);

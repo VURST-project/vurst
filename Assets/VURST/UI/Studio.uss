@@ -93,7 +93,8 @@ Label { color: #f2f0eb; }
 .diagnostic-row.calibration-comparison .camera-preview-surface, .diagnostic-row.calibration-comparison .camera-debug-image { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-height: 0; min-width: 0; }
 #calibration-comparison-panel { margin-left: 8px; }
 /* Scene tools are commands, not hidden shortcuts. */
-.gizmo-tools .scene-nav-command { flex-direction: row; flex-grow: 0; flex-shrink: 0; align-items: center; justify-content: center; width: auto; height: 28px; padding: 3px 6px; margin: 1px; border-radius: 4px; border-width: 1px; border-color: rgba(0,0,0,0); background-color: rgba(0,0,0,0); font-size: 12px; }
+.gizmo-tools .scene-nav-command { flex-direction: row; flex-grow: 0; flex-shrink: 0; align-items: center; justify-content: center; width: 32px; height: 30px; padding: 2px; margin: 1px; border-radius: 4px; border-width: 1px; border-color: rgba(0,0,0,0); background-color: rgba(0,0,0,0); font-size: 12px; }
 .gizmo-tools .scene-nav-command:hover { background-color: #343b46; }
-.scene-nav-command > Label { font-size: 12px; white-space: nowrap; }
+.scene-tool-icon { width: 18px; height: 18px; flex-shrink: 0; }
+.scene-tool-key { position: absolute; bottom: 0; right: 1px; font-size: 8px; color: #b8bcc4; background-color: rgba(26,29,34,0.88); padding: 0 1px; -unity-text-align: middle-center; }
 .gizmo-tools .scene-nav-command.selected { border-color: #5685b9; background-color: #263b53; }

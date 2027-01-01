@@ -359,16 +359,14 @@ namespace Vurst
             var tools=SceneNavigationButton.Toolbar(viewport);
             var modes=new System.Collections.Generic.List<Button>();
             void Mode(int mode){_gizmoMode=mode;for(int i=0;i<modes.Count;i++)modes[i].EnableInClassList("selected",i==mode);}
-            var rotate=IconButton("ic_system_rotate-counterclockwise_01","回転 (E)",()=>Mode(0));
-            rotate.name="scene-rotate";SceneNavigationButton.Style(rotate,"回転 E");
-            var hand=SceneNavigationButton.Create(false,"手のひら Q",()=>Mode(1));hand.name="scene-hand";
-            var zoom=IconButton("ic_system_eye_01","拡大縮小",()=>Mode(2));zoom.name="scene-zoom";SceneNavigationButton.Style(zoom,"ズーム");
+            var rotate=SceneNavigationButton.Create(SceneNavigationButton.Tool.Orbit,"視点の周回","E",()=>Mode(0));rotate.name="scene-rotate";
+            var hand=SceneNavigationButton.Create(SceneNavigationButton.Tool.Hand,"手のひら：視点の平行移動","Q",()=>Mode(1));hand.name="scene-hand";
+            var zoom=SceneNavigationButton.Create(SceneNavigationButton.Tool.Zoom,"ズーム",null,()=>Mode(2));zoom.name="scene-zoom";
             modes.Add(rotate);modes.Add(hand);modes.Add(zoom);
-            // Hand first, as in the Scene toolbar. Frame is a command, not a mode or reset.
             tools.Add(hand);tools.Add(rotate);tools.Add(zoom);SceneNavigationButton.Separator(tools);
-            var frame=SceneNavigationButton.Create(true,"フォーカス F",FrameAvatar);frame.name="scene-frame";tools.Add(frame);
-            var reset=IconButton("ic_system_rotate-counterclockwise_01","リセット",()=>Edit(()=>{_camera.ResetPose();SyncCameraFields();}));
-            reset.name="scene-reset";SceneNavigationButton.Style(reset);tools.Add(reset);
+            var frame=SceneNavigationButton.Create(SceneNavigationButton.Tool.Frame,"アバターにフォーカス","F",FrameAvatar);frame.name="scene-frame";tools.Add(frame);
+            var reset=SceneNavigationButton.Create(SceneNavigationButton.Tool.Reset,"仮想カメラをリセット",null,()=>Edit(()=>{_camera.ResetPose();SyncCameraFields();}));
+            reset.name="scene-reset";tools.Add(reset);
             _setVirtualGizmoMode=Mode;Mode(1);viewport.Add(tools);viewport.focusable=true;
             _orientation=new SceneOrientationGizmo(()=>_camera.Rotation,
                 angles=>Edit(()=>{_camera.Pitch=angles.x;_camera.Yaw=angles.y;_camera.Roll=0;SyncCameraFields();}),

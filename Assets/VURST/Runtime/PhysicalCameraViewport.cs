@@ -33,6 +33,7 @@ namespace Vurst
         int _mode, _pointer=-1, _dragMode, _axis=-1;
         readonly SceneFlythrough _flight=new();
         internal bool Flying=>_flight.Active;
+        internal void HandleFlightKey(KeyCode key,bool down)=>_flight.HandleKey(key,down);
         internal Vector3 ViewPosition=>_viewCamera.transform.position;
         internal Quaternion ViewRotation=>_viewCamera.transform.rotation;
         Vector2 _lastPointer, _rotationTangent;
@@ -117,11 +118,14 @@ namespace Vurst
             for(int i=0;i<3;i++)
             {
                 int index=i;
-                var button=new Button(()=>SetMode(index)){text=new[]{"移動","回転","視点"}[i],tooltip=new[]{"軸をドラッグして移動","リングをドラッグして回転 / Shiftでロール","ドラッグして視点回転"}[i]};
+                var button=i==2?SceneNavigationButton.Create(false,"手のひら Q",()=>SetMode(index)):
+                    new Button(()=>SetMode(index)){text=i==0?"移動 W":"回転 E",tooltip=i==0?"軸をドラッグして移動":"リングをドラッグして回転"};
+                button.name=i==2?"calibration-hand":i==0?"calibration-move":"calibration-rotate";
                 button.AddToClassList("physical-gizmo-mode");
                 _modeButtons[i]=button;tools.Add(button);
             }
-            tools.Add(new Button(ResetView){text="視点リセット"});
+            var frame=SceneNavigationButton.Create(true,"フォーカス F",FramePlacement);frame.name="calibration-frame";tools.Add(frame);
+            tools.Add(new Button(ResetView){text="リセット"});
             Element.Add(tools);
             var hint=new Label("物理カメラ   /   ローカル");
             hint.pickingMode=PickingMode.Ignore;
@@ -511,7 +515,7 @@ namespace Vurst
                 Element.Focus();
                 _pointer=e.pointerId;
                 if(_dragMode<2)_beginEdit?.Invoke();
-                if(_dragMode==5)_flight.Start();
+                if(e.button==1&&!e.altKey)_flight.Start();
                 Element.CapturePointer(_pointer);
                 e.StopPropagation();Refresh();
             });

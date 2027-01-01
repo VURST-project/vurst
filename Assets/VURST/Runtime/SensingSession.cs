@@ -47,7 +47,7 @@ namespace Vurst
         public SensingSession(Func<ISensingService> create) { _create=create ?? throw new ArgumentNullException(nameof(create)); }
         public bool Active { get { lock(_gate) return _active; } }
         /// <summary>True until the stopped worker has completed native provider disposal.</summary>
-        public bool IsStopping { get { lock(_gate) return !_active&&!_workerFinished; } }
+        public bool IsStopping { get { lock(_gate) return !_active&&(!_workerFinished||(_worker!=null&&!_worker.IsCompleted)); } }
         public string Status { get { lock(_gate) return _status; } }
         public SensingSample Latest { get { lock(_gate) return _latest; } }
         public bool TryStart()

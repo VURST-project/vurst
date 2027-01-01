@@ -31,7 +31,7 @@ namespace Vurst
             var root=ui.rootVisualElement;
             var inspector=root.Q<VisualElement>("studio-inspector");
             if(inspector==null||root.Q<Button>("inspector-toggle")==null||root.Q<Button>("header-camera-toggle")==null||
-                root.Q<Button>("header-mic-toggle")==null||root.Q<Button>("header-spout-toggle")==null)
+                root.Q<Button>("header-tracking-toggle")==null||root.Q<Button>("header-mic-toggle")==null||root.Q<Button>("header-spout-toggle")==null)
             {Fail("Inspector or header capture toggles missing.");yield break;}
             studio.SetInspectorVisible(false);
             if(inspector.style.display.value!=DisplayStyle.None||studio.SnapshotSettings().inspectorVisible)
@@ -48,6 +48,8 @@ namespace Vurst
             Debug.Log("VURST_HEADER_INSPECTOR_PASS: collapse and live indicator states");
             if(!ValidateCameraRestart(studio,root)){Fail("Camera header restart state did not recover.");yield break;}
             Debug.Log("VURST_CAMERA_RESTART_PASS: header ON/OFF/ON, queued cancellation and stop fence");
+            if(!ValidateTrackingHeader(studio,root)){Fail("Tracking header dependency or state synchronization failed.");yield break;}
+            Debug.Log("VURST_TRACKING_HEADER_PASS: default off, camera/model dependency, inspector and header sync, stop fence, camera off");
             if(!SensingShutdownValidation.ValidateSynthetic()){Fail("Nonblocking sensing shutdown fence failed.");yield break;}
             Debug.Log("VURST_SENSING_SHUTDOWN_PASS: nonblocking stop, stale result rejected, native close fence");
 
@@ -448,6 +450,59 @@ namespace Vurst
             public bool TryReadFrame(out CameraFrame frame){frame=null;return false;}
             public void Stop(){if(IsRunning){IsRunning=false;_state.Busy=true;}}
             public void Dispose()=>Stop();
+        }
+        sealed class TrackingHeaderProvider:ISensingService
+        {
+            public ServiceDescriptor Descriptor {get;}=new ServiceDescriptor("test.header",new Version(0,1,0),new Version(0,1,0),"sensing.frame");
+            public bool IsRunning{get;private set;}
+            public readonly System.Threading.ManualResetEventSlim Started=new(),Release=new();
+            public bool TryStart(){IsRunning=true;Started.Set();return true;}
+            public bool TryProcess(CameraFrame input,out SensingFrame result){result=null;return false;}
+            public void Stop(){IsRunning=false;}
+            public void Dispose(){Release.Wait(3000);Stop();}
+        }
+        static bool ValidateTrackingHeader(StudioUI studio,VisualElement root)
+        {
+            bool TraceFailure(int stage){Debug.LogError("VURST_TRACKING_HEADER_STAGE "+stage);return false;}
+            var state=new CameraLifecycleState();
+            CameraSession Make(int w,int h,int f)=>new CameraSession(new Vurst.Camera.CameraService(new CameraLifecycleDriver(state)));
+            var first=new TrackingHeaderProvider();var second=new TrackingHeaderProvider();
+            int created=0;bool available=false;
+            var session=new SensingSession(()=>System.Threading.Interlocked.Increment(ref created)==1?first:second);
+            var header=root.Q<Button>("header-tracking-toggle");
+            var toggle=root.Q<Toggle>("tracking-toggle");
+            var caption=header.Q<Label>();
+            studio.InstallTestCamera(Make(640,480,30),Make);
+            studio.InstallTestSensing(session,()=>available);
+            try
+            {
+                if(header.enabledSelf||toggle.value||header.ClassListContains("live"))return TraceFailure(1);
+                studio.ToggleTrackingFromHeader();if(toggle.value||session.Active)return TraceFailure(2);
+                studio.ToggleCameraFromHeader();
+                if(header.enabledSelf)return TraceFailure(3);
+                available=true;studio.SyncCaptureHeader();
+                if(!header.enabledSelf||!toggle.enabledSelf)return TraceFailure(4);
+                studio.ToggleTrackingFromHeader();
+                if(!first.Started.Wait(2000)||!session.Active||!toggle.value||!header.ClassListContains("live"))return TraceFailure(5);
+                toggle.value=false;
+                if(header.ClassListContains("live")||header.enabledSelf||!session.IsStopping||!caption.text.Contains("停止中"))return TraceFailure(6);
+                studio.ToggleTrackingFromHeader();if(toggle.value||session.Active)return TraceFailure(7);
+                first.Release.Set();
+                if(!System.Threading.SpinWait.SpinUntil(()=>!session.IsStopping,3000))return TraceFailure(8);
+                studio.SyncCaptureHeader();if(!header.enabledSelf)return TraceFailure(9);
+                studio.ToggleTrackingFromHeader();
+                if(!second.Started.Wait(2000)||!header.ClassListContains("live"))return TraceFailure(10);
+                studio.ToggleCameraFromHeader();
+                if(toggle.value||session.Active||header.enabledSelf||header.ClassListContains("live"))return TraceFailure(11);
+                return true;
+            }
+            finally
+            {
+                first.Release.Set();second.Release.Set();session.Stop();
+                System.Threading.SpinWait.SpinUntil(()=>!session.IsStopping,3000);
+                state.Busy=false;studio.InstallTestSensing(null,null);
+                studio.InstallTestCamera(new CameraSession(),(w,h,f)=>new CameraSession(w,h,f));
+            }
         }
         static bool ValidateCameraRestart(StudioUI studio,VisualElement root)
         {

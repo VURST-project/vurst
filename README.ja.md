@@ -4,7 +4,7 @@
 Windows向けVRMアバタースタジオ。Unity 6000.3.6f1、URP、UI Toolkit、UniVRM 0.131.5、KlakSpout 2.0.6。
 ## 土台
 Unity Hubで開き、Assets/VURST/Scenes/Studio.unityをPlay Modeで起動する。ローカルのVRMを読み込み、カメラ・背景を調整する。マイク音量LipSync・Spoutは利用者が有効化したときだけ動く。操作UIはSpout映像に含まない。
-顔・手トラッキング本体は未実装。TrackingFrame/ITrackingProviderを境界とし、次にMediaPipe v0.16.3を接続する。個人のVRMやモデル重みは同梱せず、映像や音声を外部送信しない。
+顔・手トラッキングは独立したMediaPipe Sensingサービスをオプションで利用できる。個人のVRMやモデル重みは同梱せず、映像や音声を外部送信しない。
 全身トラッキング、NDI、アニメーション適用は後回し。
 
 ## 検証
@@ -17,3 +17,8 @@ Windows実行ファイルはBuild/VURST.exe（生成物、コミット対象外�
 VURSTの独自ソースとドキュメントはMIT。 [LICENSE.md](LICENSE.md) と [外部ソフトウェアの通知](THIRD_PARTY_NOTICES.md) を参照。
 
 カメラ入力は公式service-cameraパッケージ。Refreshからデバイスを選び、明示的に有効化する。フレームは次のセンシング接続用にメモリ内のみで扱い、カメラ映像自体はOBSに送らない。実機検証は明示的に行う。
+
+## ローカルSensing（オプション）
+Unityを閉じて PowerShell で `./scripts/enable-sensing.ps1` を実行する。公式パッケージ・モデルのハッシュを検証してローカルmanifestへ追加する。Unityでカメラを選択・有効化した後、顔・手トラッキングを明示的に有効化する。初期状態では全入力停止。モデルや設定変更はコミットしない。-Disable でオプション依存を外せる。
+
+独立ワーカーで最新フレームのみ最大10Hzで推論。口・左右瞬き・簡易的な頭部の横傾きをVRMに反映する。マイクLipSync有効時は口をマイクが制御。手の検出数は表示するが骨格への反映、3D頭部姿勢、実機カメラ調整は次工程。

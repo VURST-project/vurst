@@ -12,6 +12,8 @@ namespace Vurst
         public Vrm10Instance Avatar { get; private set; }
         public bool IsLoading { get; private set; }
         bool _disposed;
+        Transform _trackedHead;
+        Quaternion _neutralHead;
 
         public async Task LoadAsync(string path)
         {
@@ -32,6 +34,7 @@ namespace Vurst
                 gltf.EnableUpdateWhenOffscreen();
                 var old = Avatar;
                 Avatar = candidate;
+                _trackedHead = null;
                 candidate = null;
                 if (old) { old.gameObject.SetActive(false); Destroy(old.gameObject); }
             }
@@ -45,6 +48,28 @@ namespace Vurst
         public void SetMouth(float value)
         {
             if (Avatar) Avatar.Runtime.Expression.SetWeight(ExpressionKey.Aa, Mathf.Clamp01(value));
+        }
+
+        public void ApplyFace(FacePose pose, bool microphoneOwnsMouth)
+        {
+            if (!Avatar) return;
+            var expression = Avatar.Runtime.Expression;
+            if (!microphoneOwnsMouth) SetMouth(pose.Jaw);
+            var weights=expression.GetWeights();
+            if(weights.ContainsKey(ExpressionKey.BlinkLeft)&&weights.ContainsKey(ExpressionKey.BlinkRight))
+            {
+                expression.SetWeight(ExpressionKey.BlinkLeft,pose.BlinkLeft);
+                expression.SetWeight(ExpressionKey.BlinkRight,pose.BlinkRight);
+            }
+            else expression.SetWeight(ExpressionKey.Blink,Mathf.Max(pose.BlinkLeft,pose.BlinkRight));
+            // Prefer normalized runtime control bones, otherwise the imported humanoid bone.
+            if (!_trackedHead)
+            {
+                _trackedHead = Avatar.Runtime.ControlRig?.GetBoneTransform(HumanBodyBones.Head);
+                if (!_trackedHead) Avatar.TryGetBoneTransform(HumanBodyBones.Head, out _trackedHead);
+                if (_trackedHead) _neutralHead=_trackedHead.localRotation;
+            }
+            if (_trackedHead) _trackedHead.localRotation=_neutralHead*Quaternion.Euler(0,0,pose.Roll);
         }
 
         void OnDestroy() { _disposed = true; }

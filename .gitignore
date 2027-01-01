@@ -16,3 +16,6 @@ Assets/StreamingAssets/Models/
 
 .vscode/
 TestData/
+ThirdPartyCache/
+Assets/StreamingAssets/Models.meta
+Assets/StreamingAssets.meta

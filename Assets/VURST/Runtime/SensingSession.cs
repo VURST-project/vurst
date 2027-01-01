@@ -1,0 +1,131 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using Vurst.PluginSdk;
+
+namespace Vurst
+{
+    /// <summary>Optional, in-process provider. Does not start a camera; only explicit frames are consumed.</summary>
+    public static class SensingProvider
+    {
+        const string ProviderType = "Vurst.Sensing.MediaPipeSensingService, Vurst.Sensing";
+        public static bool IsAvailable(string models) => Type.GetType(ProviderType) != null &&
+            File.Exists(Path.Combine(models, "face_landmarker.task")) &&
+            File.Exists(Path.Combine(models, "hand_landmarker.task"));
+        public static ISensingService Create(string models)
+        {
+            var type = Type.GetType(ProviderType) ?? throw new InvalidOperationException("Install the optional Sensing package.");
+            return (ISensingService)Activator.CreateInstance(type,
+                Path.Combine(models,"face_landmarker.task"),Path.Combine(models,"hand_landmarker.task"),null);
+        }
+    }
+
+    public sealed class SensingSample
+    {
+        public SensingFrame Frame { get; }
+        public float AspectRatio { get; }
+        public SensingSample(SensingFrame frame, float aspectRatio)
+        { Frame=frame ?? throw new ArgumentNullException(nameof(frame)); AspectRatio=aspectRatio; }
+    }
+
+    /// <summary>One independent worker, one latest-frame mailbox, one latest result; no unbounded queues.
+    /// The native provider's entire lifecycle is on the worker. Stop immediately invalidates results.</summary>
+    public sealed class SensingSession : IDisposable
+    {
+        readonly object _gate = new object();
+        readonly AutoResetEvent _wake = new AutoResetEvent(false);
+        readonly Func<ISensingService> _create;
+        Task _worker;
+        bool _active, _disposed, _workerFinished=true;
+        string _status = "Tracking off";
+        CameraFrame _pending;
+        SensingSample _latest;
+        long _lastSubmitted = -1;
+        public SensingSession(Func<ISensingService> create) { _create=create ?? throw new ArgumentNullException(nameof(create)); }
+        public bool Active { get { lock(_gate) return _active; } }
+        public string Status { get { lock(_gate) return _status; } }
+        public SensingSample Latest { get { lock(_gate) return _latest; } }
+        public bool TryStart()
+        {
+            lock(_gate)
+            {
+                if(_disposed)throw new ObjectDisposedException(nameof(SensingSession));
+                if(_active)return true;
+                if(_worker!=null && !_worker.IsCompleted)return false;
+                _active=true;_pending=null;_latest=null;_lastSubmitted=-1;_status="Loading local tracking models...";
+                _workerFinished=false;_worker=Task.Run(Run);return true;
+            }
+        }
+        public void Submit(CameraFrame frame)
+        {
+            lock(_gate)
+            {
+                if(!_active||frame==null||frame.Sequence<=_lastSubmitted)return;
+                _lastSubmitted=frame.Sequence;_pending=frame;_wake.Set();
+            }
+        }
+        void Run()
+        {
+            try
+            {
+                using var service=_create();
+                if(!service.TryStart()) throw new InvalidOperationException("Tracking models unavailable.");
+                lock(_gate) { if(_active)_status="Waiting for local frames"; }
+                while(true)
+                {
+                    _wake.WaitOne();
+                    CameraFrame input;
+                    lock(_gate)
+                    {
+                        if(!_active)break;
+                        input=_pending;_pending=null;
+                    }
+                    if(input==null)continue;
+                    if(!service.TryProcess(input,out var frame)||frame==null)continue;
+                    float aspect=(input.RotationDegrees==90||input.RotationDegrees==270)
+                        ? (float)input.Height/input.Width : (float)input.Width/input.Height;
+                    lock(_gate)
+                    {
+                        if(!_active)break;
+                        _latest=new SensingSample(frame,aspect);
+                        _status=$"Face: {(frame.HasFace ? "yes" : "no")} / Hands: {frame.Hands.Count}";
+                    }
+                }
+            }
+            catch(Exception error)
+            {
+                lock(_gate) { _active=false;_pending=null;_latest=null;_status="Tracking failed: "+error.GetBaseException().Message; }
+            }
+            finally
+            {
+                lock(_gate)
+                {
+                    _pending=null;_latest=null;_workerFinished=true;
+                    if(_disposed)_wake.Dispose();
+                }
+            }
+        }
+        public void Stop()
+        {
+            lock(_gate)
+            {
+                if(_disposed)return;
+                _active=false;_pending=null;_latest=null;_status="Tracking off";_wake.Set();
+            }
+        }
+        public void Dispose()
+        {
+            Task worker;
+            lock(_gate)
+            {
+                if(_disposed)return;
+                _disposed=true;_active=false;_pending=null;_latest=null;_status="Tracking off";
+                if(_workerFinished)_wake.Dispose();else _wake.Set();
+                worker=_worker;
+            }
+            // Do not block the UI on ordinary Stop; allow bounded cleanup during shutdown.
+            worker?.Wait(TimeSpan.FromSeconds(2));
+        }
+    }
+}

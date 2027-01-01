@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using Klak.Spout;
+using Vurst.PluginSdk;
+using UniVRM10;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -29,6 +31,15 @@ namespace Vurst
             if (cameraToggle == null || cameraToggle.value ||
                 FindFirstObjectByType<StudioUI>().LatestCameraFrame != null)
             { Fail("Camera input must remain off until explicitly enabled."); yield break; }
+            var trackingToggle=ui.rootVisualElement.Q<Toggle>("tracking-toggle");
+            if(trackingToggle==null||trackingToggle.value){Fail("Tracking must be off by default.");yield break;}
+            var points=new SensingPoint[478];
+            points[33]=new SensingPoint(.3f,.4f,0);points[263]=new SensingPoint(.7f,.5f,0);
+            var synthetic=new SensingFrame(1,0,points,new System.Collections.Generic.Dictionary<string,float>{
+                ["jawOpen"]=.6f,["eyeBlinkLeft"]=.4f,["eyeBlinkRight"]=.2f},null);
+            var pose=FacePose.From(new SensingSample(synthetic,4f/3f));
+            if(Mathf.Abs(pose.Jaw-.6f)>.001f||Mathf.Abs(pose.BlinkLeft-.4f)>.001f||pose.Roll>=0||FacePose.From(null).Jaw!=0)
+            {Fail("Face pose mapping failed.");yield break;}
             var vertices = new Vector3[21];
             var frame = new TrackingFrame(1,true,Quaternion.identity,2,vertices,null);
             vertices[0] = Vector3.one;
@@ -72,9 +83,17 @@ namespace Vurst
                 if (!invalid.IsFaulted || session.Avatar != retained)
                 { Fail("Invalid import did not preserve current avatar."); yield break; }
                 _ = invalid.Exception;
-                session.SetMouth(.25f);
+                session.ApplyFace(pose,false);
                 yield return null;
-                session.SetMouth(0);
+                if(Mathf.Abs(session.Avatar.Runtime.Expression.GetWeight(ExpressionKey.Aa)-.6f)>.001f)
+                {Fail("VRM mouth did not follow face expression.");yield break;}
+                var head=session.Avatar.Runtime.ControlRig?.GetBoneTransform(HumanBodyBones.Head);
+                if(!head)session.Avatar.TryGetBoneTransform(HumanBodyBones.Head,out head);
+                var tilted=head?head.localRotation:Quaternion.identity;
+                session.ApplyFace(default,false);
+                if(!head||Quaternion.Angle(tilted,head.localRotation)<1||session.Avatar.Runtime.Expression.GetWeight(ExpressionKey.Aa)>.001f)
+                {Fail("VRM head reset or mouth reset failed.");yield break;}
+                Debug.Log("VURST_FACE_RIG_PASS: mouth and head roll, reset");
                 rig.SetBackground(true,Color.clear);
                 for (int i=0;i<8;i++) yield return new WaitForEndOfFrame();
                 var old = RenderTexture.active;
@@ -91,6 +110,39 @@ namespace Vurst
                 Destroy(image);
                 if(visible < 100) { Fail("VRM output contains no visible pixels."); yield break; }
                 Debug.Log($"VURST_VRM_PASS: loaded avatar, mouth preset, failed load preserves avatar, {visible} visible pixels.");
+            }
+            int fixtureIndex=Array.IndexOf(arg,"-vurst-sensing-fixtures");
+            if(fixtureIndex>=0&&fixtureIndex+1<arg.Length)
+            {
+                string models=System.IO.Path.Combine(Application.streamingAssetsPath,"Models");
+                if(!SensingProvider.IsAvailable(models)){Fail("Optional Sensing provider not available in player.");yield break;}
+                using var sensing=new SensingSession(()=>SensingProvider.Create(models));
+                if(!sensing.TryStart()){Fail("Sensing startup rejected.");yield break;}
+                long sequence=1;
+                foreach(string name in new[]{"portrait.jpg","thumb_up.jpg"})
+                {
+                    var fixture=new Texture2D(2,2,TextureFormat.RGBA32,false);
+                    if(!ImageConversion.LoadImage(fixture,System.IO.File.ReadAllBytes(System.IO.Path.Combine(arg[fixtureIndex+1],name))))
+                    {Destroy(fixture);Fail("Fixture image decode failed.");yield break;}
+                    var colors=fixture.GetPixels32();var rgba=new byte[colors.Length*4];
+                    for(int i=0;i<colors.Length;i++){var c=colors[i];rgba[4*i]=c.r;rgba[4*i+1]=c.g;rgba[4*i+2]=c.b;rgba[4*i+3]=c.a;}
+                    sensing.Submit(new CameraFrame(fixture.width,fixture.height,0,false,sequence,Time.realtimeSinceStartupAsDouble,rgba));
+                    Destroy(fixture);
+                    double deadline=Time.realtimeSinceStartupAsDouble+20;
+                    while(sensing.Active&&(sensing.Latest==null||sensing.Latest.Frame.Sequence!=sequence)&&Time.realtimeSinceStartupAsDouble<deadline)yield return null;
+                    var sample=sensing.Latest;
+                    if(sample==null||sample.Frame.Sequence!=sequence||(sequence==1&&!sample.Frame.HasFace)||(sequence==2&&sample.Frame.Hands.Count==0))
+                    {Fail("Sensing worker failed: "+sensing.Status);yield break;}
+                    Debug.Log($"VURST_SENSING_PLAYER_PASS {name}: face {sample.Frame.FaceLandmarks.Count}, hands {sample.Frame.Hands.Count}");
+                    if(sequence==1)
+                    {
+                        var avatar=FindFirstObjectByType<AvatarSession>();
+                        if(avatar.Avatar){avatar.ApplyFace(FacePose.From(sample),false);yield return null;avatar.ApplyFace(default,false);}
+                    }
+                    sequence++;
+                }
+                sensing.Stop();
+                if(sensing.Active||sensing.Latest!=null){Fail("Sensing stop retained stale result.");yield break;}
             }
             Debug.Log("VURST_SMOKE_PASS: UI, defaults, tracking contract, transparent and solid pixels");
             Application.Quit(0);

@@ -1,16 +1,22 @@
 using UnityEngine;
 namespace Vurst
 {
-    /// <summary>First-pass mapping of MediaPipe expression names and eye-line roll.
-    /// No 3D head pose or hand-to-rig retargeting is implied.</summary>
+    /// <summary>Normalized face pose and optional VRM look-at angles; fallback eye-line roll.</summary>
     public readonly struct FacePose
     {
-        public readonly float Jaw, BlinkLeft, BlinkRight, Roll;
+        public readonly float Jaw,BlinkLeft,BlinkRight,Roll;
+        readonly Quaternion _rotation;
+        public readonly Vector2 GazeDegrees;
+        public readonly bool HasGaze;
+        public Quaternion Rotation=>_rotation.x==0 && _rotation.y==0 && _rotation.z==0 && _rotation.w==0 ? Quaternion.identity : _rotation;
         public FacePose(float jaw,float blinkLeft,float blinkRight,float roll)
-        { Jaw=Mathf.Clamp01(jaw);BlinkLeft=Mathf.Clamp01(blinkLeft);BlinkRight=Mathf.Clamp01(blinkRight);Roll=Mathf.Clamp(roll,-25,25); }
-        public static FacePose From(SensingSample sample)
+            :this(jaw,blinkLeft,blinkRight,Quaternion.Euler(0,0,Mathf.Clamp(roll,-25,25)),Vector2.zero,false,Mathf.Clamp(roll,-25,25)){}
+        FacePose(float jaw,float blinkLeft,float blinkRight,Quaternion rotation,Vector2 gaze,bool hasGaze,float roll)
+        {Jaw=Mathf.Clamp01(jaw);BlinkLeft=Mathf.Clamp01(blinkLeft);BlinkRight=Mathf.Clamp01(blinkRight);_rotation=rotation;GazeDegrees=gaze;HasGaze=hasGaze;Roll=roll;}
+        public static FacePose From(SensingSample sample,CameraCalibration calibration=null)
         {
             if(sample==null||!sample.Frame.HasFace)return default;
+            calibration??=new CameraCalibration();
             var expressions=sample.Frame.Expressions;
             float Read(string key)=>expressions.TryGetValue(key,out var x)?x:0;
             float roll=0;
@@ -19,9 +25,14 @@ namespace Vurst
             {
                 var a=points[33];var b=points[263];
                 float dx=(b.X-a.X)*sample.AspectRatio,dy=b.Y-a.Y;
-                if(dx>.001f)roll=-Mathf.Atan2(dy,dx)*Mathf.Rad2Deg;
+                if(dx>.001f)roll=Mathf.Clamp(-Mathf.Atan2(dy,dx)*Mathf.Rad2Deg,-25,25);
             }
-            return new FacePose(Read("jawOpen"),Read("eyeBlinkLeft"),Read("eyeBlinkRight"),roll);
+            Quaternion rotation=sample.Frame.HeadRotation.HasValue?calibration.CorrectHead(sample.Frame.HeadRotation.Value):Quaternion.Euler(0,0,roll);
+            bool gaze=calibration.TryGaze(sample.Frame,out var angles);
+            return new FacePose(Read("jawOpen"),Read("eyeBlinkLeft"),Read("eyeBlinkRight"),rotation,angles,gaze,roll);
         }
+        public static FacePose Blend(FacePose a,FacePose b,float t)=>new FacePose(Mathf.Lerp(a.Jaw,b.Jaw,t),
+            Mathf.Lerp(a.BlinkLeft,b.BlinkLeft,t),Mathf.Lerp(a.BlinkRight,b.BlinkRight,t),Quaternion.Slerp(a.Rotation,b.Rotation,t),
+            Vector2.Lerp(a.GazeDegrees,b.GazeDegrees,t),b.HasGaze,Mathf.Lerp(a.Roll,b.Roll,t));
     }
 }

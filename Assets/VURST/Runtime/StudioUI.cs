@@ -37,6 +37,7 @@ namespace Vurst
         double _captureCost;
         int _sensingEdge=640,_sensingRate=30;
         FacePose _smoothedFace;
+        readonly CameraCalibration _calibration=new CameraCalibration();
         Label _performance;
         DropdownField _cameraResolution,_cameraRate,_sensingResolution,_outputResolution;
         static readonly int[] CameraWidths={320,640,1280,1920};
@@ -300,11 +301,9 @@ namespace Vurst
             if(trackingActive||_trackingWasActive)
             {
                 if(!trackingActive||sample==null||now-sample.Frame.TimestampSeconds>.75)sample=null;
-                var target=FacePose.From(sample);
+                var target=FacePose.From(sample,_calibration);
                 float t=sample==null?1:1-Mathf.Exp(-25*Time.unscaledDeltaTime);
-                _smoothedFace=new FacePose(Mathf.Lerp(_smoothedFace.Jaw,target.Jaw,t),
-                    Mathf.Lerp(_smoothedFace.BlinkLeft,target.BlinkLeft,t),Mathf.Lerp(_smoothedFace.BlinkRight,target.BlinkRight,t),
-                    Mathf.Lerp(_smoothedFace.Roll,target.Roll,t));
+                _smoothedFace=FacePose.Blend(_smoothedFace,target,t);
                 _avatar.ApplyFace(_smoothedFace,_mic.Active);
                 _avatar.ApplyHands(sample,Time.unscaledDeltaTime);
             }

@@ -4,6 +4,7 @@ using Vurst.PluginSdk;
 using Vurst.Camera;
 using UnityEngine;
 using UnityEngine.UIElements;
+using UnityEngine.Rendering;
 
 namespace Vurst
 {
@@ -22,7 +23,10 @@ namespace Vurst
         VisualElement _inspector;
         bool _inspectorVisible=true,_shutdownRequested,_quitReady,_quitInterceptEnabled,_spoutDrainDone;
         int _shutdownFrame;
-        double _quitDeadline;
+        bool _shutdownStarted,_spoutFencePending;
+        AsyncGPUReadbackRequest _spoutFence;
+        double _nextShutdownReport;
+        string _lastShutdownPending;
 
         readonly System.Collections.Generic.List<VisualElement> _pages=new();
         readonly System.Collections.Generic.List<Button> _tabs=new();
@@ -468,7 +472,7 @@ namespace Vurst
 
         void OnEnable()
         {
-            _settingsReady=false;_shutdownRequested=false;_quitReady=false;
+            _settingsReady=false;_shutdownRequested=false;_shutdownStarted=false;_quitReady=false;_lastShutdownPending=null;
             var args=System.Environment.GetCommandLineArgs();
             _settingsEnabled=!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation")&&!args.Contains("-vurst-shutdown-smoke");
             _quitInterceptEnabled=!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation")&&!args.Contains("-vurst-settings-restart-smoke");
@@ -636,6 +640,8 @@ namespace Vurst
                 {
                     output.SetValueWithoutNotify(false); SetStatus("SpoutにはDirect3Dが必要");SyncCaptureHeader(); return;
                 }
+                // Klak's texture blit can leave its private buffer active.
+                if(!evt.newValue) RenderTexture.active=null;
                 _sender.enabled = evt.newValue;
                 _outputResolution.SetEnabled(!evt.newValue);
                 SetStatus(evt.newValue ? "Spout ON" : "Spout OFF");SyncCaptureHeader();
@@ -726,19 +732,16 @@ namespace Vurst
         bool OnWantsToQuit()
         {
             if(_quitReady)return true;
-            if(!_shutdownRequested){BeginShutdown();return false;}
-            // An explicit second close after an unusually slow driver is allowed to request
-            // ordinary Unity termination; never force-kill the process.
-            if(Time.realtimeSinceStartupAsDouble>=_quitDeadline){
-                Debug.LogWarning("VURST shutdown still pending; explicit subsequent close requested.");
-                _quitReady=true;return true;
-            }
+            // A window-close callback may run outside the normal player loop.
+            // Only queue the request here; stop channels from Update.
+            if(!_shutdownRequested){_shutdownRequested=true;Debug.Log("VURST_SHUTDOWN_REQUESTED");}
             return false;
         }
         void StopCaptureChannels()
         {
-            // Disable output before releasing render targets; Spout executes close on the render thread.
-            try{if(_sender)_sender.enabled=false;}catch(System.Exception e){Debug.LogWarning("Spout stop: "+e.GetType().Name);}
+            // Klak's blit may leave its private buffer bound. Detach it before
+            // disabling the sender, which queues native close and buffer destruction.
+            try{if(_sender&&_sender.enabled){RenderTexture.active=null;_sender.enabled=false;}}catch(System.Exception e){Debug.LogWarning("Spout stop: "+e.GetType().Name);}
             try{if(_mic)_mic.StopCapture();}catch(System.Exception e){Debug.LogWarning("Microphone stop: "+e.GetType().Name);}
             try{_sensing?.Stop();}catch(System.Exception e){Debug.LogWarning("Sensing stop: "+e.GetType().Name);}
             try{_capture?.Stop();}catch(System.Exception e){Debug.LogWarning("Camera stop: "+e.GetType().Name);}
@@ -749,34 +752,49 @@ namespace Vurst
         }
         void BeginShutdown()
         {
-            _shutdownRequested=true;_shutdownFrame=Time.frameCount;_quitDeadline=Time.realtimeSinceStartupAsDouble+12;
+            _shutdownStarted=true;_shutdownFrame=Time.frameCount;_nextShutdownReport=0;
+            Debug.Log($"VURST_SHUTDOWN_BEGIN camera={_capture?.Active??false} sensing={_sensing?.Active??false} mic={_mic&&_mic.Active} spout={_sender&&_sender.enabled}");
             FlushSettings();_settingsReady=false;
-            _spoutDrainDone=!_sender||!_sender.enabled;
+            bool hadSpout=_sender&&_sender.enabled;
             StopCaptureChannels();
-            if(!_spoutDrainDone)StartCoroutine(DrainSpoutFrames());
+            Debug.Log("VURST_SHUTDOWN_STOP_DISPATCHED");
+            // Do not depend on WaitForEndOfFrame: minimized windows may stop presenting.
+            // Queue a readback after native close and poll completion (never read pixels).
+            // D3D11 lacks async-compute fence polling even if supportsGraphicsFence is true.
+            _spoutFencePending=hadSpout&&SystemInfo.supportsAsyncGPUReadback&&_output&&_output.IsCreated();
+            if(_spoutFencePending)
+                _spoutFence=AsyncGPUReadback.Request(_output,0);
+            _spoutDrainDone=!hadSpout;
+            if(_camera)_camera.enabled=false;
             _physicalViewport?.SetActive(false);
             GetComponent<UIDocument>().rootVisualElement.SetEnabled(false);
             SetStatus("終了処理中");
-            Debug.Log("VURST_SHUTDOWN_REQUESTED");
-        }
-        System.Collections.IEnumerator DrainSpoutFrames()
-        {
-            yield return new WaitForEndOfFrame();
-            yield return new WaitForEndOfFrame();
-            _spoutDrainDone=true;
         }
         void PollShutdown()
         {
-            // At least two rendered frames for the queued native Spout close and buffer retirement.
+            if(!_shutdownStarted){BeginShutdown();return;}
+            if(!_spoutDrainDone&&Time.frameCount>=_shutdownFrame+2&&(!_spoutFencePending||_spoutFence.done))
+            {
+                if(_spoutFencePending&&_spoutFence.hasError)Debug.LogWarning("VURST shutdown GPU readback failed; close commands were issued.");
+                _spoutDrainDone=true;
+            }
             bool cameraPending=_capture!=null&&(_capture.Active||_capture.IsStopping);
             bool sensingPending=_sensing!=null&&(_sensing.Active||_sensing.IsStopping);
-            if(Time.frameCount>=_shutdownFrame+2&&_spoutDrainDone&&!cameraPending&&!sensingPending&&(!_mic||!_mic.Active)&&(!_sender||!_sender.enabled))
+            bool micPending=_mic&&_mic.Active;
+            bool spoutPending=!_spoutDrainDone||(_sender&&_sender.enabled);
+            if(Time.frameCount>=_shutdownFrame+2&&!cameraPending&&!sensingPending&&!micPending&&!spoutPending)
             {
                 if(_quitReady)return;
                 _quitReady=true;Debug.Log("VURST_SHUTDOWN_COMPLETE");Application.Quit();return;
             }
-            if(Time.realtimeSinceStartupAsDouble>=_quitDeadline)
-                SetStatus("停止待ち"+(cameraPending?" · カメラ":"")+(sensingPending?" · トラッキング":"")+(!_spoutDrainDone?" · Spout":""));
+            string pending=$"camera={cameraPending} sensing={sensingPending} mic={micPending} spout={spoutPending}";
+            double now=Time.realtimeSinceStartupAsDouble;
+            if(pending!=_lastShutdownPending||now>=_nextShutdownReport)
+            {
+                _lastShutdownPending=pending;_nextShutdownReport=now+5;
+                Debug.Log("VURST_SHUTDOWN_PENDING "+pending);
+            }
+            SetStatus("停止待ち"+(cameraPending?" ・ カメラ":"")+(sensingPending?" ・ トラッキング":"")+(micPending?" ・ マイク":"")+(spoutPending?" ・ Spout":""));
         }
         void OnApplicationQuit(){FlushSettings();_settingsReady=false;StopCaptureChannels();}
 

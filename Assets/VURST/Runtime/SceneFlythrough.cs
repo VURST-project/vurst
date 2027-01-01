@@ -7,20 +7,33 @@ namespace Vurst
     internal sealed class SceneFlythrough
     {
         float _speed=1.5f;
+        readonly System.Collections.Generic.HashSet<KeyCode> _held=new();
         public bool Active {get;private set;}
         public static bool RightHeld=>Mouse.current?.rightButton.isPressed??false;
-        public void Start()=>Active=true;
-        public void Stop()=>Active=false;
+        public void Start(){_held.Clear();Active=true;}
+        public void Stop(){Active=false;_held.Clear();}
+        public void HandleKey(KeyCode key,bool down)
+        {
+            if(!Active)return;
+            if(key!=KeyCode.W&&key!=KeyCode.A&&key!=KeyCode.S&&key!=KeyCode.D&&
+                key!=KeyCode.Q&&key!=KeyCode.E&&key!=KeyCode.LeftShift&&key!=KeyCode.RightShift)return;
+            if(down)_held.Add(key);else _held.Remove(key);
+        }
         public void AdjustSpeed(float scroll)=>_speed=Mathf.Clamp(_speed*Mathf.Exp(-scroll*.12f),.05f,40f);
         internal static Vector3 Movement(Quaternion rotation,Vector3 direction,float speed,float dt,bool fast)
-            =>rotation*Vector3.ClampMagnitude(direction,1)*speed*Mathf.Clamp(dt,0,.1f)*(fast?3f:1f);
+            {
+            var world=rotation*new Vector3(direction.x,0,direction.z)+Vector3.up*direction.y;
+            return Vector3.ClampMagnitude(world,1)*speed*Mathf.Clamp(dt,0,.1f)*(fast?3f:1f);
+        }
         public Vector3 Tick(Quaternion rotation,float dt)
         {
             var k=Keyboard.current;
-            if(!Active||k==null)return Vector3.zero;
-            float Axis(Key positive,Key negative)=>(k[positive].isPressed?1:0)-(k[negative].isPressed?1:0);
-            var direction=new Vector3(Axis(Key.D,Key.A),Axis(Key.E,Key.Q),Axis(Key.W,Key.S));
-            return Movement(rotation,direction,_speed,dt,k.leftShiftKey.isPressed||k.rightShiftKey.isPressed);
+            if(!Active)return Vector3.zero;
+            bool Held(Key key,KeyCode code)=>(k!=null&&k[key].isPressed)||_held.Contains(code);
+            float Axis(Key positive,KeyCode p,Key negative,KeyCode n)=>(Held(positive,p)?1:0)-(Held(negative,n)?1:0);
+            var direction=new Vector3(Axis(Key.D,KeyCode.D,Key.A,KeyCode.A),
+                Axis(Key.E,KeyCode.E,Key.Q,KeyCode.Q),Axis(Key.W,KeyCode.W,Key.S,KeyCode.S));
+            return Movement(rotation,direction,_speed,dt,Held(Key.LeftShift,KeyCode.LeftShift)||Held(Key.RightShift,KeyCode.RightShift));
         }
         internal static void Look(ref float yaw,ref float pitch,Vector2 delta)
         {

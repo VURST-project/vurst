@@ -40,6 +40,7 @@ namespace Vurst
         System.Action _cancelVirtualNavigation;
         readonly SceneFlythrough _virtualFlight=new();
         bool Flying=>_virtualFlight.Active||(_physicalViewport?.Flying??false);
+        internal bool VirtualFlightActive=>_virtualFlight.Active;
         struct EditState
         {
             public Vector3 Focus,VirtualAngles,PhysicalPosition,PhysicalAngles;
@@ -94,7 +95,7 @@ namespace Vurst
         void HandleEditorKeys(KeyDownEvent e){
             if(_shutdownRequested||TextEditing(e.target as VisualElement))return;
             // During right-button flight, W/E/Q are movement keys, not tool shortcuts.
-            if(Flying){e.StopPropagation();return;}
+            if(Flying){_virtualFlight.HandleKey(e.keyCode,true);_physicalViewport?.HandleFlightKey(e.keyCode,true);e.StopPropagation();return;}
             if(e.ctrlKey&&!e.altKey&&(e.keyCode==KeyCode.Z||e.keyCode==KeyCode.Y)){
                 if(UndoEdit(e.keyCode==KeyCode.Y||e.shiftKey)){e.StopPropagation();}
                 return;
@@ -109,6 +110,11 @@ namespace Vurst
                     _setVirtualGizmoMode?.Invoke(e.keyCode==KeyCode.E?0:1);e.StopPropagation();
                 }
             }
+        }
+        void HandleEditorKeyUp(KeyUpEvent e)
+        {
+            if(!Flying)return;
+            _virtualFlight.HandleKey(e.keyCode,false);_physicalViewport?.HandleFlightKey(e.keyCode,false);e.StopPropagation();
         }
         FloatField[] _virtualPosition,_virtualRotation;
         DropdownField _projection;
@@ -353,11 +359,16 @@ namespace Vurst
             var tools=new VisualElement();tools.AddToClassList("gizmo-tools");
             var modes=new System.Collections.Generic.List<Button>();
             void Mode(int mode){_gizmoMode=mode;for(int i=0;i<modes.Count;i++)modes[i].EnableInClassList("selected",i==mode);}
-            modes.Add(IconButton("ic_system_rotate-counterclockwise_01","回転",()=>Mode(0)));
-            modes.Add(IconButton("ic_system_move_01","移動",()=>Mode(1)));
-            modes.Add(IconButton("ic_system_eye_01","拡大縮小",()=>Mode(2)));
-            foreach(var b in modes)tools.Add(b);
-            tools.Add(IconButton("ic_system_rotate-counterclockwise_01","リセット",()=>Edit(()=>{_camera.ResetPose();SyncCameraFields();})));
+            var rotate=IconButton("ic_system_rotate-counterclockwise_01","回転 (E)",()=>Mode(0));
+            rotate.name="scene-rotate";
+            var hand=SceneNavigationButton.Create(false,"手のひら Q",()=>Mode(1));hand.name="scene-hand";
+            var zoom=IconButton("ic_system_eye_01","拡大縮小",()=>Mode(2));zoom.name="scene-zoom";
+            modes.Add(rotate);modes.Add(hand);modes.Add(zoom);
+            // Hand first, as in the Scene toolbar. Frame is a command, not a mode or reset.
+            tools.Add(hand);tools.Add(rotate);tools.Add(zoom);
+            var frame=SceneNavigationButton.Create(true,"フォーカス F",FrameAvatar);frame.name="scene-frame";tools.Add(frame);
+            var reset=IconButton("ic_system_rotate-counterclockwise_01","リセット",()=>Edit(()=>{_camera.ResetPose();SyncCameraFields();}));
+            reset.name="scene-reset";tools.Add(reset);
             _setVirtualGizmoMode=Mode;Mode(1);viewport.Add(tools);viewport.focusable=true;
             _orientation=new SceneOrientationGizmo(()=>_camera.Rotation,
                 angles=>Edit(()=>{_camera.Pitch=angles.x;_camera.Yaw=angles.y;_camera.Roll=0;SyncCameraFields();}),
@@ -377,7 +388,7 @@ namespace Vurst
                 if(e.button!=0&&e.button!=1&&e.button!=2)return;
                 if(pointer>=0)return;
                 mode=e.button==2?1:e.altKey&&e.button==1?2:e.altKey?0:e.button==1?(_camera.Orthographic?0:3):_gizmoMode;
-                pointer=e.pointerId;last=e.position;viewport.Focus();BeginEdit();if(mode==3)_virtualFlight.Start();viewport.CapturePointer(pointer);e.StopPropagation();
+                pointer=e.pointerId;last=e.position;viewport.Focus();BeginEdit();if(e.button==1&&!e.altKey)_virtualFlight.Start();viewport.CapturePointer(pointer);e.StopPropagation();
             });
             viewport.RegisterCallback<PointerMoveEvent>(e=>{
                 if(e.pointerId!=pointer||!viewport.HasPointerCapture(pointer))return;
@@ -641,7 +652,7 @@ namespace Vurst
             Application.targetFrameRate=60;
             _metricStart=Time.realtimeSinceStartupAsDouble;
             var root = GetComponent<UIDocument>().rootVisualElement;
-            root.Clear();_keyRoot=root;root.focusable=true;root.RegisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);
+            root.Clear();_keyRoot=root;root.focusable=true;root.RegisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);root.RegisterCallback<KeyUpEvent>(HandleEditorKeyUp,TrickleDown.TrickleDown);
             if (_style) root.styleSheets.Add(_style);
             root.AddToClassList("studio");
             _contextTips=new ContextTips(root);
@@ -1099,7 +1110,7 @@ namespace Vurst
         {
             _cancelVirtualNavigation?.Invoke();_physicalViewport?.CancelNavigation();
             Application.wantsToQuit-=OnWantsToQuit;
-            _keyRoot?.UnregisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);_keyRoot=null;
+            _keyRoot?.UnregisterCallback<KeyDownEvent>(HandleEditorKeys,TrickleDown.TrickleDown);_keyRoot?.UnregisterCallback<KeyUpEvent>(HandleEditorKeyUp,TrickleDown.TrickleDown);_keyRoot=null;
             FlushSettings();_settingsReady=false;StopCaptureChannels();
             if(_cameraDebugImage!=null)_cameraDebugImage.image=null;
             _cameraDebug?.Dispose();_cameraDebug=null;

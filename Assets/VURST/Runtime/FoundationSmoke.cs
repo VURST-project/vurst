@@ -5,6 +5,8 @@ using Vurst.PluginSdk;
 using UniVRM10;
 using UnityEngine;
 using UnityEngine.UIElements;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace Vurst
 {
@@ -185,6 +187,45 @@ namespace Vurst
             rig.Pan(new Vector2(140,100));Key(KeyCode.F);
             if(Vector3.Distance(rig.Focus,new Vector3(0,.92f,0))>.001f)
             {Fail("Scene F did not frame the avatar reference.");yield break;}
+            var handTool=keyTarget.Q<Button>("scene-hand");var frameTool=keyTarget.Q<Button>("scene-frame");
+            if(handTool?.Q<Label>()==null||frameTool?.Q<Label>()==null||handTool.worldBound.width<50||frameTool.worldBound.width<50)
+            {Fail("Scene hand/frame commands are not visibly labelled.");yield break;}
+            // Dispatch right-button UI events in both projections. No desktop input injection.
+            void RightButton(VisualElement view,bool down)
+            {
+                var evt=new Event{type=down?EventType.MouseDown:EventType.MouseUp,button=1,mousePosition=view.worldBound.center};
+                if(down){using var pointerEvent=PointerDownEvent.GetPooled(evt);pointerEvent.target=view;view.SendEvent(pointerEvent);}
+                else{using var pointerEvent=PointerUpEvent.GetPooled(evt);pointerEvent.target=view;view.SendEvent(pointerEvent);}
+            }
+            rig.Orthographic=true;
+            RightButton(keyTarget,true);
+            bool orthoFlight=studio.VirtualFlightActive;
+            RightButton(keyTarget,false);
+            rig.Orthographic=false;
+            RightButton(keyTarget,true);
+            bool perspectiveFlight=studio.VirtualFlightActive;
+            RightButton(keyTarget,false);
+            if(!orthoFlight||!perspectiveFlight||studio.VirtualFlightActive)
+            {Fail("Right-button flythrough did not enter/exit in both projections.");yield break;}
+            // Feed actual Input System keyboard states into a fresh flight instance.
+            bool verticalOk=false;
+            var keyboard=InputSystem.AddDevice<Keyboard>();
+            try {
+                var flight=new SceneFlythrough();flight.Start();
+                var tilted=Quaternion.Euler(68,30,25);
+                InputSystem.QueueStateEvent(keyboard,new KeyboardState(UnityEngine.InputSystem.Key.Q));InputSystem.Update();keyboard.MakeCurrent();
+                var down=flight.Tick(tilted,.05f);
+                InputSystem.QueueStateEvent(keyboard,new KeyboardState(UnityEngine.InputSystem.Key.E));InputSystem.Update();keyboard.MakeCurrent();
+                var up=flight.Tick(tilted,.05f);
+                InputSystem.QueueStateEvent(keyboard,new KeyboardState());InputSystem.Update();
+                flight.HandleKey(KeyCode.Q,true);var fallback=flight.Tick(tilted,.05f);
+                flight.HandleKey(KeyCode.Q,false);var released=flight.Tick(tilted,.05f);
+                flight.Stop();
+                verticalOk=Vector3.Distance(down,Vector3.down*.075f)<.001f&&Vector3.Distance(up,Vector3.up*.075f)<.001f&&
+                    Vector3.Distance(fallback,down)<.001f&&released.sqrMagnitude<.000001f&&flight.Tick(tilted,.05f).sqrMagnitude<.000001f;
+            }finally{InputSystem.RemoveDevice(keyboard);}
+            if(!verticalOk){Fail("Q/E keyboard state, world vertical, fallback or release failed.");yield break;}
+            Debug.Log("VURST_SCENE_QE_PASS: right-button dispatch in both projections, Q/E input state, world up/down, release");
             var sceneAxes=keyTarget.Q<SceneOrientationGizmo>("scene-orientation-gizmo");
             if(sceneAxes==null){Fail("Scene orientation widget missing.");yield break;}
             sceneAxes.SelectAxis(0);sceneAxes.ToggleProjection();
@@ -205,7 +246,11 @@ namespace Vurst
             {Fail("Calibration focus altered the placed camera or viewing angle.");yield break;}
             var calibrationAxes=physical.Q<SceneOrientationGizmo>("scene-orientation-gizmo");
             if(calibrationAxes==null){Fail("Calibration orientation widget missing.");yield break;}
+            if(physical.Q<Button>("calibration-hand")?.Q<Label>()==null||physical.Q<Button>("calibration-frame")?.Q<Label>()==null)
+            {Fail("Calibration hand/frame labels missing.");yield break;}
             calibrationAxes.SelectAxis(1);calibrationAxes.ToggleProjection();
+            RightButton(physical,true);bool calibrationFlight=comparison.Flying;RightButton(physical,false);
+            if(!calibrationFlight||comparison.Flying){Fail("Calibration orthographic flight did not enter/exit.");yield break;}
             for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
             if(Quaternion.Angle(comparison.ViewRotation,Quaternion.Euler(90,0,0))>.01f||
                 Vector3.Distance(originalCalibratedPosition,comparison.ComparisonCamera.transform.position)>.001f||

@@ -1,6 +1,5 @@
 using System;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace Vurst
 {
@@ -11,45 +10,68 @@ namespace Vurst
 #if UNITY_EDITOR
             return UnityEditor.EditorUtility.OpenFilePanel("Open VRM", "", "vrm");
 #elif UNITY_STANDALONE_WIN
-            var data = new OpenFileName
+            // Use explicit heap buffers: Mono's struct StringBuilder/string marshalling can overflow
+            // the stack with a large Win32 file-name buffer.
+            const int capacity=32768;
+            IntPtr file=IntPtr.Zero,filter=IntPtr.Zero,title=IntPtr.Zero;
+            try
             {
-                structSize = Marshal.SizeOf<OpenFileName>(),
-                owner = System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle,
-                filter = "VRM avatars\\0*.vrm\\0\\0",
-                file = new StringBuilder(32768),
-                maxFile = 32768,
-                title = "Open VRM",
-                flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008
-            };
-            return GetOpenFileName(ref data) ? data.file.ToString() : null;
+                file=Marshal.AllocHGlobal(capacity*sizeof(char));
+                Marshal.WriteInt16(file,0);
+                filter=Marshal.StringToHGlobalUni("VRM avatars\0*.vrm\0\0");
+                title=Marshal.StringToHGlobalUni("Open VRM");
+                var data=new OpenFileName
+                {
+                    structSize=(uint)Marshal.SizeOf<OpenFileName>(),
+                    owner=System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle,
+                    filter=filter,filterIndex=1,file=file,maxFile=capacity,title=title,
+                    flags=0x00080000|0x00001000|0x00000800|0x00000008
+                };
+                if(GetOpenFileNameW(ref data))return Marshal.PtrToStringUni(file);
+                uint error=CommDlgExtendedError();
+                if(error!=0)throw new InvalidOperationException($"Windows file dialog error 0x{error:X}.");
+                return null;
+            }
+            finally
+            {
+                if(file!=IntPtr.Zero)Marshal.FreeHGlobal(file);
+                if(filter!=IntPtr.Zero)Marshal.FreeHGlobal(filter);
+                if(title!=IntPtr.Zero)Marshal.FreeHGlobal(title);
+            }
 #else
             return null;
 #endif
         }
+        internal static bool ValidateLayout()
+        {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            return Marshal.SizeOf<OpenFileName>()==(IntPtr.Size==8?152:88);
+#else
+            return true;
+#endif
+        }
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        [StructLayout(LayoutKind.Sequential)]
         struct OpenFileName
         {
-            public int structSize;
-            public IntPtr owner, instance;
-            public string filter, customFilter;
-            public int maxCustomFilter, filterIndex;
-            public StringBuilder file;
-            public int maxFile;
-            public string fileTitle;
-            public int maxFileTitle;
-            public string initialDir, title;
-            public int flags;
-            public short fileOffset, fileExtension;
-            public string defaultExtension;
-            public IntPtr customData, hook;
-            public string templateName;
-            public IntPtr reserved;
-            public int reservedFlags, flagsEx;
+            public uint structSize;
+            public IntPtr owner,instance,filter,customFilter;
+            public uint maxCustomFilter,filterIndex;
+            public IntPtr file;
+            public uint maxFile;
+            public IntPtr fileTitle;
+            public uint maxFileTitle;
+            public IntPtr initialDir,title;
+            public uint flags;
+            public ushort fileOffset,fileExtension;
+            public IntPtr defaultExtension,customData,hook,templateName,reserved;
+            public uint reservedFlags,flagsEx;
         }
-        [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        static extern bool GetOpenFileName(ref OpenFileName data);
+        [DllImport("comdlg32.dll",ExactSpelling=true,SetLastError=true)]
+        [return:MarshalAs(UnmanagedType.Bool)]
+        static extern bool GetOpenFileNameW(ref OpenFileName data);
+        [DllImport("comdlg32.dll",ExactSpelling=true)]
+        static extern uint CommDlgExtendedError();
 #endif
     }
 }

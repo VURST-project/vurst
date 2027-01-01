@@ -31,6 +31,16 @@ namespace Vurst
             if (cameraToggle == null || cameraToggle.value ||
                 FindFirstObjectByType<StudioUI>().LatestCameraFrame != null)
             { Fail("Camera input must remain off until explicitly enabled."); yield break; }
+            if(!VrmFilePicker.ValidateLayout()){Fail("Native file picker layout is invalid.");yield break;}
+            var debugToggle=ui.rootVisualElement.Q<Toggle>("camera-debug-toggle");
+            if(debugToggle==null||debugToggle.value){Fail("Camera debug must be off by default.");yield break;}
+            var marker=new byte[24];
+            for(int i=0;i<6;i++){marker[i*4]=(byte)(i+1);marker[i*4+3]=255;}
+            var corrected=new byte[24];
+            CameraDebugPreview.CopyUpright(new CameraFrame(2,3,90,false,0,0,marker),corrected);
+            byte[] expected={2,4,6,1,3,5};
+            for(int i=0;i<6;i++)if(corrected[i*4]!=expected[i]){Fail("Camera preview orientation incorrect.");yield break;}
+            Debug.Log("VURST_CAMERA_DEBUG_PASS: native layout, default off, rotated pixels");
             var trackingToggle=ui.rootVisualElement.Q<Toggle>("tracking-toggle");
             if(trackingToggle==null||trackingToggle.value){Fail("Tracking must be off by default.");yield break;}
             var points=new SensingPoint[478];

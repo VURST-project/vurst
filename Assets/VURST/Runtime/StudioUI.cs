@@ -55,9 +55,11 @@ namespace Vurst
         TextField _path;
         Toggle _transparent;
         Color _background = new Color(.12f, .15f, .18f);
-        Button _load;
+        Button _load,_cameraRefreshButton;
         bool _micWasActive;
         CameraSession _capture;
+        System.Func<int,int,int,CameraSession> _cameraSessionFactory=(w,h,f)=>new CameraSession(w,h,f);
+        bool _cameraStartQueued;
         System.Collections.Generic.IReadOnlyList<CameraDevice> _devices;
         DropdownField _deviceChoice;
         Toggle _captureToggle;
@@ -157,10 +159,13 @@ namespace Vurst
             target.value=!target.value;
             SyncCaptureHeader();
         }
+        internal void ToggleCameraFromHeader()=>ToggleFromHeader(_captureToggle);
         void SyncCaptureHeader()
         {
             if(_cameraHeaderButton==null)return;
-            SetCaptureIndicator(_cameraHeaderButton,_cameraBadge,"カメラ",_capture?.Active??false,!_shutdownRequested&&_captureToggle!=null&&_captureToggle.enabledSelf&&!(_capture?.IsStopping??false));
+            SetCaptureIndicator(_cameraHeaderButton,_cameraBadge,"カメラ",_capture?.Active??false,!_shutdownRequested&&_captureToggle!=null&&_captureToggle.enabledSelf);
+            if(_cameraStartQueued)_cameraBadge.text="カメラ 起動待ち";
+            else if(_capture?.IsStopping??false)_cameraBadge.text="カメラ 停止中";
             SetCaptureIndicator(_micHeaderButton,_micBadge,"マイク",_mic&&_mic.Active,!_shutdownRequested&&_micToggle!=null&&_micToggle.enabledSelf);
             SetCaptureIndicator(_spoutHeaderButton,_spoutBadge,"Spout",_sender&&_sender.enabled,!_shutdownRequested&&_spoutToggle!=null&&_spoutToggle.enabledSelf);
         }
@@ -472,7 +477,7 @@ namespace Vurst
 
         void OnEnable()
         {
-            _settingsReady=false;_shutdownRequested=false;_shutdownStarted=false;_quitReady=false;_lastShutdownPending=null;
+            _cameraStartQueued=false;_settingsReady=false;_shutdownRequested=false;_shutdownStarted=false;_quitReady=false;_lastShutdownPending=null;
             var args=System.Environment.GetCommandLineArgs();
             _settingsEnabled=!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation")&&!args.Contains("-vurst-shutdown-smoke");
             _quitInterceptEnabled=!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation")&&!args.Contains("-vurst-settings-restart-smoke");
@@ -498,7 +503,7 @@ namespace Vurst
             var brand=new Label("VURST"){name="brand"};var bold=Resources.Load<Font>("VurstUI/LINESeedJP-Bold");
             if(bold)brand.style.unityFontDefinition=FontDefinition.FromFont(bold);header.Add(brand);
             var spacer=new VisualElement();spacer.style.flexGrow=1;header.Add(spacer);
-            _cameraHeaderButton=CaptureHeader("header-camera-toggle","カメラ",()=>ToggleFromHeader(_captureToggle),out _cameraBadge);
+            _cameraHeaderButton=CaptureHeader("header-camera-toggle","カメラ",ToggleCameraFromHeader,out _cameraBadge);
             _micHeaderButton=CaptureHeader("header-mic-toggle","マイク",()=>ToggleFromHeader(_micToggle),out _micBadge);
             _spoutHeaderButton=CaptureHeader("header-spout-toggle","Spout",()=>ToggleFromHeader(_spoutToggle),out _spoutBadge);
             header.Add(_cameraHeaderButton);header.Add(_micHeaderButton);header.Add(_spoutHeaderButton);
@@ -563,32 +568,22 @@ namespace Vurst
                 if(!_refreshingDevices&&_devices!=null&&_deviceChoice.index>=0&&_deviceChoice.index<_devices.Count)
                     _preferredDeviceId=_devices[_deviceChoice.index].Id;
             });
-            var refresh = IconButton("ic_system_rotate-counterclockwise_01","カメラ一覧を更新",RefreshCameras,"更新"); side.Add(refresh);
+            var refresh = IconButton("ic_system_rotate-counterclockwise_01","カメラ一覧を更新",RefreshCameras,"更新"); side.Add(refresh);_cameraRefreshButton=refresh;
             _captureToggle = new Toggle("カメラ入力") { name = "camera-input-toggle" }; side.Add(_captureToggle);
             _cameraStatus = new Label("OFF") { name = "camera-input-status" }; side.Add(_cameraStatus);
             _cameraProvider=new Label("");_cameraProvider.style.display=DisplayStyle.None;side.Add(_cameraProvider);
             _captureToggle.RegisterValueChangedCallback(evt => {
-                if (!evt.newValue) { _capture.Stop(); _crop.ClearCache(); _cameraStatus.text = "OFF"; _trackingToggle.value = false; _cameraDebugImage.image=null;_cameraDebug.Clear(); RefreshCameras(); }
-                else
+                if (!evt.newValue)
                 {
-                    try
-                    {
-                        if(_devices!=null&&_deviceChoice.index>=0&&_deviceChoice.index<_devices.Count)
-                        {
-                            _preferredDeviceId=_devices[_deviceChoice.index].Id;
-                            _capture.Dispose();
-                            _capture=new CameraSession(CameraWidths[_cameraResolution.index],CameraHeights[_cameraResolution.index],CameraRates[_cameraRate.index]);
-                            _lastCaptured=-1;
-                        }
-                        if (_devices == null || _deviceChoice.index < 0 || _deviceChoice.index >= _devices.Count ||
-                            !_capture.TryStart(_devices[_deviceChoice.index].Id))
-                        { _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "カメラを選択"; }
-                        else { _cameraStatus.text = "取得待ち"; _captureStarted=Time.realtimeSinceStartupAsDouble; }
-                    }
-                    catch (System.Exception e) { _capture.Stop(); _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "起動失敗"; _cameraStatus.tooltip=e.Message; }
+                    _cameraStartQueued=false;
+                    _capture.Stop();_crop.ClearCache();_trackingToggle.value=false;
+                    _cameraDebugImage.image=null;_cameraDebug.Clear();
+                    _cameraStatus.text=_capture.IsStopping?"停止中":"OFF";
+                    Debug.Log("VURST_CAMERA_OFF stopping="+_capture.IsStopping);
+                    RefreshCameras();
                 }
-                _deviceChoice.SetEnabled(!_capture.Active); refresh.SetEnabled(!_capture.Active);
-                _cameraResolution.SetEnabled(!_capture.Active);_cameraRate.SetEnabled(!_capture.Active);SyncCaptureHeader();
+                else RequestCameraStart();
+                SyncCameraControls();
             });
             _cameraDebug=new CameraDebugPreview();
             _cameraDebugToggle=new Toggle("カメラプレビュー") { name="camera-debug-toggle" };
@@ -745,7 +740,7 @@ namespace Vurst
             try{if(_mic)_mic.StopCapture();}catch(System.Exception e){Debug.LogWarning("Microphone stop: "+e.GetType().Name);}
             try{_sensing?.Stop();}catch(System.Exception e){Debug.LogWarning("Sensing stop: "+e.GetType().Name);}
             try{_capture?.Stop();}catch(System.Exception e){Debug.LogWarning("Camera stop: "+e.GetType().Name);}
-            _captureToggle?.SetValueWithoutNotify(false);_trackingToggle?.SetValueWithoutNotify(false);
+            _cameraStartQueued=false;_captureToggle?.SetValueWithoutNotify(false);_trackingToggle?.SetValueWithoutNotify(false);
             _micToggle?.SetValueWithoutNotify(false);_spoutToggle?.SetValueWithoutNotify(false);
             if(_cameraDebugImage!=null)_cameraDebugImage.image=null;
             _crop.ClearCache();SyncCaptureHeader();
@@ -820,12 +815,82 @@ namespace Vurst
             finally { _load.SetEnabled(true); }
         }
         void SetStatus(string value) { if (_status != null){_status.text=value;_status.tooltip=value;} }
+        void SyncCameraControls()
+        {
+            bool canConfigure=!_capture.Active&&!_cameraStartQueued;
+            _deviceChoice.SetEnabled(canConfigure);_cameraRefreshButton?.SetEnabled(canConfigure);
+            _cameraResolution.SetEnabled(canConfigure);_cameraRate.SetEnabled(canConfigure);
+            SyncCaptureHeader();
+        }
+        void ShowCameraStopping()
+        {
+            _captureToggle.SetEnabled(_devices!=null&&_devices.Count>0);
+            _cameraStatus.text=_cameraStartQueued?"起動待ち":"停止中";
+            SyncCaptureHeader();
+        }
+        void RequestCameraStart()
+        {
+            if(_capture.Active)return;
+            if(_capture.IsStopping)
+            {
+                _cameraStartQueued=true;
+                ShowCameraStopping();
+                Debug.Log("VURST_CAMERA_RESTART_QUEUED");
+                return;
+            }
+            _cameraStartQueued=false;
+            try
+            {
+                if(_devices==null||_deviceChoice.index<0||_deviceChoice.index>=_devices.Count)
+                {
+                    _captureToggle.SetValueWithoutNotify(false);_cameraStatus.text="カメラを選択";return;
+                }
+                _preferredDeviceId=_devices[_deviceChoice.index].Id;
+                _capture.Dispose();
+                _capture=_cameraSessionFactory(CameraWidths[_cameraResolution.index],CameraHeights[_cameraResolution.index],CameraRates[_cameraRate.index]);
+                _lastCaptured=-1;
+                if(!_capture.TryStart(_preferredDeviceId))
+                {
+                    _captureToggle.SetValueWithoutNotify(false);_cameraStatus.text="起動失敗";
+                    Debug.LogWarning("VURST_CAMERA_START_FAILED");
+                }
+                else
+                {
+                    _cameraStatus.text="取得待ち";_captureStarted=Time.realtimeSinceStartupAsDouble;
+                    Debug.Log("VURST_CAMERA_START_ACCEPTED");
+                }
+            }
+            catch(System.Exception e)
+            {
+                _capture.Stop();_captureToggle.SetValueWithoutNotify(false);_cameraStatus.text="起動失敗";_cameraStatus.tooltip=e.Message;
+                Debug.LogWarning("VURST_CAMERA_START_ERROR "+e.GetType().Name);
+            }
+            finally{SyncCameraControls();}
+        }
+        internal void PollCameraRestart()
+        {
+            if(_cameraStartQueued&&!_capture.IsStopping)
+            {
+                if(_captureToggle.value)RequestCameraStart();
+                else _cameraStartQueued=false;
+            }
+        }
+        internal void InstallTestCamera(CameraSession session,System.Func<int,int,int,CameraSession> factory)
+        {
+            _capture.Dispose();_capture=session;_cameraSessionFactory=factory;
+            _cameraStartQueued=false;_captureToggle.SetValueWithoutNotify(false);
+            RefreshCameras(true);SyncCameraControls();
+        }
         void RefreshCameras()=>RefreshCameras(true);
         void RefreshCameras(bool force)
         {
             if(_capture==null||_capture.Active)return;
             _nextDeviceRefresh=Time.realtimeSinceStartupAsDouble+2;
-            if(_capture.IsStopping){_captureToggle.SetEnabled(false);_cameraStatus.text="停止中";return;}
+            if(_capture.IsStopping){
+                _nextDeviceRefresh=Time.realtimeSinceStartupAsDouble+.1;
+                ShowCameraStopping();
+                return;
+            }
             try
             {
                 string selected=_preferredDeviceId;
@@ -835,6 +900,7 @@ namespace Vurst
                 if(!force&&CameraDeviceSelection.SameList(_devices,next)){
                     _captureToggle.SetEnabled(next.Count>0);
                     if(_cameraStatus.text=="停止中")_cameraStatus.text=next.Count==0?"カメラなし":"OFF";
+                    SyncCaptureHeader();
                     return;
                 }
                 _refreshingDevices=true;
@@ -847,6 +913,7 @@ namespace Vurst
                 _refreshingDevices=false;
                 _captureToggle.SetEnabled(next.Count>0);
                 _cameraStatus.text=next.Count==0?"カメラなし":"OFF";
+                SyncCaptureHeader();
             }
             catch(System.Exception e){_refreshingDevices=false;_cameraStatus.text="検出失敗";_cameraStatus.tooltip=e.Message;}
         }
@@ -872,7 +939,11 @@ namespace Vurst
             double now=Time.realtimeSinceStartupAsDouble;
             if(_settingsEnabled&&_settingsReady&&now>=_nextSettingsSave){_nextSettingsSave=now+.5;FlushSettings();}
             _renderFrames++;
-            if(_capture!=null&&!_capture.Active&&now>=_nextDeviceRefresh)RefreshCameras(false);
+            if(_capture!=null)
+            {
+                PollCameraRestart();
+                if(!_capture.Active&&now>=_nextDeviceRefresh)RefreshCameras(false);
+            }
             if(_capture!=null&&_capture.Active)
             {
                 try
@@ -901,7 +972,7 @@ namespace Vurst
                 }
                 catch(System.Exception e){_captureToggle.value=false;_cameraStatus.text="取得失敗";_cameraStatus.tooltip=e.Message;}
             }
-            if(_capture!=null&&_captureToggle.value&&!_capture.Active){string reason=_capture.ProviderStatus;_captureToggle.value=false;_cameraStatus.text="起動失敗";_cameraStatus.tooltip=reason;}
+            if(_capture!=null&&_captureToggle.value&&!_capture.Active&&!_cameraStartQueued){string reason=_capture.ProviderStatus;_captureToggle.value=false;_cameraStatus.text="起動失敗";_cameraStatus.tooltip=reason;}
             bool trackingActive=_sensing!=null&&_sensing.Active;
             if(_sensing!=null&&_trackingToggle.value)
             {

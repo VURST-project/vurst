@@ -77,6 +77,28 @@ namespace Vurst
             if(!ValidateSettings(studio,sender,mic))
             {Fail("Studio preferences round-trip, fallback or privacy defaults failed.");yield break;}
             Debug.Log("VURST_SETTINGS_PASS: atomic local save, corrupted file fallback, restored values and capture OFF");
+            var tuningBaseline=studio.SnapshotSettings();
+            var controls=new[]{"response-head","response-gaze","response-expression","response-torso","response-arms","response-fingers","response-legs"};
+            var values=new[]{10,20,30,40,50,60,70};
+            for(int i=0;i<controls.Length;i++){
+                var slider=root.Q<SliderInt>(controls[i]);
+                if(slider==null||slider.lowValue!=0||slider.highValue!=100){Fail("Regional response control missing.");yield break;}
+                slider.value=values[i];
+            }
+            var configured=studio.SnapshotSettings().trackingTuning;
+            if(Mathf.Abs(configured.head-.1f)>.001f||Mathf.Abs(configured.gaze-.2f)>.001f||Mathf.Abs(configured.expression-.3f)>.001f||
+                Mathf.Abs(configured.torso-.4f)>.001f||Mathf.Abs(configured.arms-.5f)>.001f||Mathf.Abs(configured.fingers-.6f)>.001f||Mathf.Abs(configured.legs-.7f)>.001f)
+            {Fail("Regional response controls are not independent.");yield break;}
+            studio.RestoreSettings(tuningBaseline);
+            if(TrackingTuning.Response(0)>=TrackingTuning.Response(1)||TrackingTuning.Stability(0)<=TrackingTuning.Stability(1)||
+                TrackingTuning.Blend(0,.03f)>=TrackingTuning.Blend(1,.03f))
+            {Fail("Regional response mapping is not monotonic.");yield break;}
+            var slowFace=FacePose.Blend(default,new FacePose(1,1,1,20),0,0,1);
+            var fastHead=FacePose.Blend(default,new FacePose(1,1,1,20),1,0,0);
+            if(slowFace.Jaw<.99f||Quaternion.Angle(slowFace.Rotation,Quaternion.identity)>.01f||
+                fastHead.Jaw>.01f||Quaternion.Angle(fastHead.Rotation,Quaternion.identity)<19)
+            {Fail("Face response groups are coupled.");yield break;}
+            Debug.Log("VURST_REGIONAL_TUNING_PASS: seven independent UI controls, monotonic mapping, separated face groups");
             try{FaceCorrespondenceValidation.Run();}
             catch(Exception e){Fail("Face correspondence validation: "+e.Message);yield break;}
 
@@ -862,6 +884,17 @@ namespace Vurst
                 if(Quaternion.Angle(armNeutral,upperArm.localRotation)>.01f||Quaternion.Angle(legNeutral,upperLeg.localRotation)>.01f)
                 {Fail("Body lost detection did not reset limbs.");yield break;}
                 Debug.Log("VURST_BODY_RIG_PASS: estimated arm and leg orientation, root isolation, lost-body reset");
+                var stableArms=new TrackingTuning{arms=0,legs=0,torso=.37f};
+                var fastArms=stableArms.Clone();fastArms.arms=1;
+                session.ApplyBody(bodySample,new CameraCalibration(),.03f,25,BodyTrackingMode.Full,true,.7f,stableArms);
+                float slowArmMotion=Quaternion.Angle(armNeutral,upperArm.localRotation),slowLegMotion=Quaternion.Angle(legNeutral,upperLeg.localRotation);
+                session.ApplyBody(null,new CameraCalibration(),0,25,BodyTrackingMode.Off);
+                session.ApplyBody(bodySample,new CameraCalibration(),.03f,25,BodyTrackingMode.Full,true,.7f,fastArms);
+                if(Quaternion.Angle(armNeutral,upperArm.localRotation)<slowArmMotion+3||
+                    Mathf.Abs(Quaternion.Angle(legNeutral,upperLeg.localRotation)-slowLegMotion)>.1f)
+                {Fail("Arm tuning affects unrelated legs or does not change arm response.");yield break;}
+                session.ApplyBody(null,new CameraCalibration(),0,25,BodyTrackingMode.Off);
+                Debug.Log("VURST_REGIONAL_BODY_PASS: arm response independent of leg response");
                 var bodyDropdown=root.Q<DropdownField>("body-mode");
                 if(bodyDropdown==null||bodyDropdown.choices.Count!=3||bodyDropdown.choices[0]!="OFF")
                 {Fail("Body mode dropdown missing.");yield break;}
@@ -1182,7 +1215,7 @@ namespace Vurst
                     transparent=false,orthographic=true,preview=true,autoFov=false,mirror=true,inspectorVisible=false,
                     head=false,gaze=false,blink=false,hands=false,background=new Color(.2f,.4f,.6f,1),
                     virtualFocus=new Vector3(.3f,1.4f,.2f),virtualAngles=new Vector3(15,45,5),virtualDistance=2.4f,virtualFov=48,
-                    smoothing=12,micGain=19,physicalPosition=new Vector3(8,15,90),physicalAngles=new Vector3(-12,6,3),
+                    smoothing=12,trackingTuning=new TrackingTuning{head=.11f,gaze=.22f,expression=.33f,torso=.44f,arms=.55f,fingers=.66f,legs=.77f},micGain=19,physicalPosition=new Vector3(8,15,90),physicalAngles=new Vector3(-12,6,3),
                     manualHorizontalFov=92,manualVerticalFov=61,crop=new Rect(.1f,.15f,.7f,.6f)
                 };
                 string encoded=StudioSettingsStore.Encode(settings);
@@ -1200,6 +1233,9 @@ namespace Vurst
                 if(StudioSettingsStore.Load(testPath).outputWidth!=1920)return false;
                 System.IO.File.WriteAllText(testPath,"{\"version\":1,\"captureWidth\":0,\"activeTab\":999,\"micGain\":-5}");
                 var partial=StudioSettingsStore.Load(testPath);
+                System.IO.File.WriteAllText(testPath,"{\"version\":1,\"smoothing\":5,\"poseStability\":1}");
+                var legacy=StudioSettingsStore.Load(testPath).trackingTuning;
+                if(legacy==null||legacy.head!=0||legacy.legs!=0||legacy.gaze!=0)return false;
                 if(partial.captureWidth!=640||partial.activeTab!=5||partial.micGain!=1||partial.outputWidth!=1920)return false;
                 return true;
             }

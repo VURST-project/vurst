@@ -16,10 +16,15 @@ namespace Vurst
             public readonly Quaternion Neutral;
             public readonly Vector3 Axis;
             public readonly int Index;
-            float _current;
+            float _current,_target;
             public Binding(Transform bone,Vector3 worldAxis,int index)
             { Bone=bone;Neutral=bone.localRotation;Axis=bone.InverseTransformDirection(worldAxis).normalized;Index=index; }
-            public void Apply(float angle,float blend) { _current=Mathf.Lerp(_current,angle,blend);if(Bone)Bone.localRotation=Neutral*Quaternion.AngleAxis(_current,Axis); }
+            public void Apply(float angle,float blend,float deadband)
+            {
+                if(blend>=1||Mathf.Abs(angle-_target)>deadband)_target=angle;
+                _current=Mathf.Lerp(_current,_target,blend);
+                if(Bone)Bone.localRotation=Neutral*Quaternion.AngleAxis(_current,Axis);
+            }
         }
         readonly List<Binding> _left=new List<Binding>(),_right=new List<Binding>();
         SensingSample _lastSample;
@@ -65,16 +70,17 @@ namespace Vurst
                 }
             }
         }
-        public void Apply(SensingSample sample,float deltaTime=0)
+        public void Apply(SensingSample sample,float deltaTime=0,float response=25,float stability=0)
         {
             if(!_hasApplied||!ReferenceEquals(sample,_lastSample))
             {
                 _hasApplied=true;_lastSample=sample;
                 _leftPose=HandPose.From(sample,HandSide.Left);_rightPose=HandPose.From(sample,HandSide.Right);
             }
-            float blend=sample==null||deltaTime<=0?1:1-Mathf.Exp(-25*deltaTime);
-            foreach(var b in _left)b.Apply(_leftPose[b.Index],blend);
-            foreach(var b in _right)b.Apply(_rightPose[b.Index],blend);
+            float blend=sample==null||deltaTime<=0?1:1-Mathf.Exp(-Mathf.Max(1,response)*deltaTime);
+            float deadband=2*Mathf.Clamp01(stability);
+            foreach(var b in _left)b.Apply(_leftPose[b.Index],blend,deadband);
+            foreach(var b in _right)b.Apply(_rightPose[b.Index],blend,deadband);
         }
     }
 }

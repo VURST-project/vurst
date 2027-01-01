@@ -29,6 +29,9 @@ namespace Vurst
             { Fail("Invalid initial wiring or capture not disabled."); yield break; }
             var studio=FindFirstObjectByType<StudioUI>();
             var root=ui.rootVisualElement;
+            if(!ValidateSettings(studio,sender,mic))
+            {Fail("Studio preferences round-trip, fallback or privacy defaults failed.");yield break;}
+            Debug.Log("VURST_SETTINGS_PASS: atomic local save, corrupted file fallback, restored values and capture OFF");
             var font=Resources.Load<Font>("VurstUI/LINESeedJP-Regular");
             if(!font||!font.HasCharacter('校')||!Resources.Load<Texture2D>("VurstUI/ic_system_move_01") ||
                 root.Q<VisualElement>("context-help-popup")?.style.display.value!=DisplayStyle.None || root.Query<Button>("context-help").ToList().Count<8)
@@ -291,6 +294,44 @@ namespace Vurst
             }
             Debug.Log("VURST_SMOKE_PASS: UI, defaults, tracking contract, transparent and solid pixels");
             Application.Quit(0);
+        }
+        static bool ValidateSettings(StudioUI studio,SpoutSender sender,MicrophoneLipSync mic)
+        {
+            var baseline=studio.SnapshotSettings();
+            string testPath=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"vurst-settings-smoke-"+Guid.NewGuid().ToString("N")+".json");
+            try
+            {
+                var settings=new StudioSettings{
+                    avatarPath="fixture.vrm",cameraId="fixture-camera",captureWidth=1280,captureFps=60,
+                    sensingEdge=480,sensingFps=15,outputWidth=1280,renderFps=120,activeTab=2,
+                    transparent=false,orthographic=true,preview=true,autoFov=false,mirror=true,
+                    head=false,gaze=false,blink=false,hands=false,background=new Color(.2f,.4f,.6f,1),
+                    virtualFocus=new Vector3(.3f,1.4f,.2f),virtualAngles=new Vector3(15,45,5),virtualDistance=2.4f,virtualFov=48,
+                    smoothing=12,micGain=19,physicalPosition=new Vector3(8,15,90),physicalAngles=new Vector3(-12,6,3),
+                    manualHorizontalFov=92,manualVerticalFov=61,crop=new Rect(.1f,.15f,.7f,.6f)
+                };
+                string encoded=StudioSettingsStore.Encode(settings);
+                if(!StudioSettingsStore.Save(testPath,encoded))return false;
+                var restored=StudioSettingsStore.Load(testPath);
+                studio.RestoreSettings(restored);
+                if(StudioSettingsStore.Encode(studio.SnapshotSettings())!=encoded||
+                    sender.enabled||mic.Active||studio.LatestCameraFrame!=null)return false;
+                restored.outputWidth=960;
+                if(!StudioSettingsStore.Save(testPath,StudioSettingsStore.Encode(restored))||StudioSettingsStore.Load(testPath).outputWidth!=960)return false;
+                System.IO.File.WriteAllText(testPath,"{broken");
+                var broken=StudioSettingsStore.Load(testPath);
+                if(broken.outputWidth!=1920||broken.avatarPath!="")return false;
+                System.IO.File.WriteAllText(testPath,"{\"version\":999,\"outputWidth\":960}");
+                if(StudioSettingsStore.Load(testPath).outputWidth!=1920)return false;
+                System.IO.File.WriteAllText(testPath,"{\"version\":1,\"captureWidth\":0,\"activeTab\":999,\"micGain\":-5}");
+                var partial=StudioSettingsStore.Load(testPath);
+                if(partial.captureWidth!=640||partial.activeTab!=5||partial.micGain!=1||partial.outputWidth!=1920)return false;
+                return true;
+            }
+            finally{
+                studio.RestoreSettings(baseline);
+                try{if(System.IO.File.Exists(testPath))System.IO.File.Delete(testPath);}catch(System.IO.IOException){}catch(UnauthorizedAccessException){}
+            }
         }
         static Color Read(RenderTexture target, int x, int y)
         {

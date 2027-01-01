@@ -43,6 +43,7 @@ namespace Vurst
             public Quaternion Neutral,ModelOffset;
             bool _seen;float _lostSeconds;
             public void Reset(){if(Bone)Bone.localRotation=Neutral;_seen=false;_lostSeconds=0;}
+            public bool Hold(float dt){_lostSeconds+=Mathf.Max(0,dt);return _seen&&_lostSeconds<.45f;}
             public void Apply(Quaternion? worldBasis,float dt,float blend,bool estimated=false)
             {
                 if(!Bone)return;
@@ -61,7 +62,14 @@ namespace Vurst
         }
         readonly List<Segment> _segments=new();
         readonly Transform _root;
-        Torso _hips,_chest;
+        Torso _hips,_chest,_neck,_head;
+        readonly BodyLandmarkStabilizer _stabilizer=new();
+        Quaternion _neckRest,_headRest,_neckReference,_headReference;
+        bool _hasNeckReference,_hasHeadReference,_active;
+        public bool OwnsHead {get;private set;}
+        public Vector3 HeadAngles {get;private set;}
+        public bool NeckTracked {get;private set;}
+        public void ResetHeadReference(){_hasNeckReference=_hasHeadReference=false;}
         public BodyRig(Vrm10Instance avatar)
         {
             _root=avatar.transform;var rig=avatar.Runtime.ControlRig;
@@ -81,6 +89,10 @@ namespace Vurst
                 }
                 _segments.Add(segment);
             }
+            var neckBone=B(HumanBodyBones.Neck);
+            var headBone=B(HumanBodyBones.Head);
+            if(neckBone){_neck=new Torso{Bone=neckBone,Neutral=neckBone.localRotation,ModelOffset=Quaternion.identity};_neckRest=Quaternion.Inverse(_root.rotation)*neckBone.rotation;}
+            if(headBone){_head=new Torso{Bone=headBone,Neutral=headBone.localRotation,ModelOffset=Quaternion.identity};_headRest=Quaternion.Inverse(_root.rotation)*headBone.rotation;}
             var lh=B(HumanBodyBones.LeftUpperLeg);var rh=B(HumanBodyBones.RightUpperLeg);
             var ls=B(HumanBodyBones.LeftUpperArm);var rs=B(HumanBodyBones.RightUpperArm);
             if(lh&&rh&&ls&&rs){
@@ -111,7 +123,11 @@ namespace Vurst
         {
             int i=(int)p;
             // All paired shoulder-through-foot landmarks have left odd, right even indices.
-            return i>=11?(BodyLandmark)(i%2==1?i+1:i-1):p;
+            if(i>=11)return (BodyLandmark)(i%2==1?i+1:i-1);
+            if(i>=1&&i<=3)return (BodyLandmark)(i+3);
+            if(i>=4&&i<=6)return (BodyLandmark)(i-3);
+            if(i>=7&&i<=10)return (BodyLandmark)(i%2==1?i+1:i-1);
+            return p;
         }
         static bool TryBasis(Vector3 right,Vector3 up,out Quaternion basis)
         {
@@ -121,9 +137,27 @@ namespace Vurst
             if(up.sqrMagnitude<.9f)return false;
             basis=Quaternion.LookRotation(Vector3.Cross(right,up),up);return true;
         }
-        public void Apply(SensingSample sample,CameraCalibration calibration,float dt,float smoothing,BodyTrackingMode mode=BodyTrackingMode.Full)
+        // A head frame from independent body points: right axis from ears, forward towards face
+        // (eyes/nose), and the orthogonal up axis. The session reference removes anatomical bias.
+        internal static bool TryHeadBasis(Vector3 leftEar,Vector3 rightEar,Vector3 nose,Vector3? eyes,out Quaternion basis)
         {
-            if(mode==BodyTrackingMode.Off){_hips?.Reset();_chest?.Reset();foreach(var s in _segments)s.Reset();return;}
+            basis=Quaternion.identity;
+            Vector3 right=rightEar-leftEar;if(right.sqrMagnitude<.0004f)return false;right.Normalize();
+            Vector3 front=(eyes.HasValue?(nose+eyes.Value)*.5f:nose)-(leftEar+rightEar)*.5f;
+            front=Vector3.ProjectOnPlane(front,right);
+            if(front.sqrMagnitude<.0001f)return false;front.Normalize();
+            var up=Vector3.Cross(front,right);
+            if(up.sqrMagnitude<.9f)return false;
+            basis=Quaternion.LookRotation(front,up);return true;
+        }
+        public void Apply(SensingSample sample,CameraCalibration calibration,float dt,float smoothing,BodyTrackingMode mode=BodyTrackingMode.Full,bool headNeck=true,float stability=.7f)
+        {
+            if(mode==BodyTrackingMode.Off){
+                if(_active){_hips?.Reset();_chest?.Reset();_neck?.Reset();_head?.Reset();foreach(var s in _segments)s.Reset();
+                    _stabilizer.Clear();ResetHeadReference();}
+                _active=false;OwnsHead=NeckTracked=false;HeadAngles=Vector3.zero;return;
+            }
+            _active=true;_stabilizer.Update(sample,dt<=0?0:stability);
             var body=sample?.Frame.Body;
             float blend=dt<=0?1:1-Mathf.Exp(-Mathf.Max(1,smoothing)*dt);
             bool mirror=calibration?.Mirror??false;
@@ -131,10 +165,10 @@ namespace Vurst
             Vector3? P(BodyLandmark key)
             {
                 if(body==null)return null;
-                var source=body.WorldLandmarks[(int)(mirror?Swap(key):key)];
-                if(!Visible(source))return null;
-                var p=source.Point;
-                return _root.TransformDirection(mount*new Vector3(mirror?p.X:-p.X,-p.Y,-p.Z));
+                var filtered=_stabilizer.Point(mirror?Swap(key):key);
+                if(!filtered.HasValue)return null;
+                var p=filtered.Value;
+                return _root.TransformDirection(mount*new Vector3(mirror?p.x:-p.x,-p.y,-p.z));
             }
             Vector3? lh=P(BodyLandmark.LeftHip),rh=P(BodyLandmark.RightHip),ls=P(BodyLandmark.LeftShoulder),rs=P(BodyLandmark.RightShoulder);
             Quaternion? hips=null,chest=null;
@@ -153,6 +187,38 @@ namespace Vurst
             }
             if(mode==BodyTrackingMode.Full)_hips?.Apply(hips,dt,blend);else _hips?.Reset();
             _chest?.Apply(chest,dt,blend,estimated);
+            if(headNeck)
+            {
+                Vector3? le=P(BodyLandmark.LeftEar),re=P(BodyLandmark.RightEar),nose=P(BodyLandmark.Nose),
+                    eyeL=P(BodyLandmark.LeftEye),eyeR=P(BodyLandmark.RightEye);
+                Vector3? eyes=eyeL.HasValue&&eyeR.HasValue?(eyeL.Value+eyeR.Value)*.5f:null;
+                Vector3? earCenter=le.HasValue&&re.HasValue?(le.Value+re.Value)*.5f:eyes;
+                Quaternion? neckTarget=null;
+                if(earCenter.HasValue&&ls.HasValue&&rs.HasValue&&
+                    TryBasis(rs.Value-ls.Value,earCenter.Value-(ls.Value+rs.Value)*.5f,out var neckMeasured))
+                {
+                    var relative=Quaternion.Inverse(_root.rotation)*neckMeasured;
+                    if(!_hasNeckReference){_neckReference=relative;_hasNeckReference=true;}
+                    var desired=relative*Quaternion.Inverse(_neckReference)*_neckRest;
+                    neckTarget=_root.rotation*Quaternion.RotateTowards(_neckRest,desired,40);
+                }
+                NeckTracked=neckTarget.HasValue;
+                _neck?.Apply(neckTarget,dt,blend,true);
+                if(_head!=null&&le.HasValue&&re.HasValue&&nose.HasValue&&TryHeadBasis(le.Value,re.Value,nose.Value,eyes,out var measured))
+                {
+                    var relative=Quaternion.Inverse(_root.rotation)*measured;
+                    if(!_hasHeadReference){_headReference=relative;_hasHeadReference=true;}
+                    var delta=relative*Quaternion.Inverse(_headReference);
+                    delta=Quaternion.RotateTowards(Quaternion.identity,delta,85);
+                    _head.Apply(_root.rotation*delta*_headRest,dt,blend);
+                    OwnsHead=true;HeadAngles=delta.eulerAngles;
+                }
+                else OwnsHead=_head?.Hold(dt)??false;
+                if(!OwnsHead)HeadAngles=Vector3.zero;
+            }
+            else{
+                _neck?.Apply(null,dt,blend,true);OwnsHead=NeckTracked=false;HeadAngles=Vector3.zero;ResetHeadReference();
+            }
             foreach(var s in _segments){
                 if(mode==BodyTrackingMode.Upper&&!s.Arm){s.Reset();continue;}
                 var a=P(s.A);var b=P(s.B);s.Apply(a.HasValue&&b.HasValue?b.Value-a.Value:null,_root,dt,blend);

@@ -63,7 +63,7 @@ namespace Vurst
                 int ow=Mathf.Max(1,Mathf.RoundToInt(width*scale)),oh=Mathf.Max(1,Mathf.RoundToInt(height*scale));
                 if(!_gpuPreview||_gpuPreview.width!=ow||_gpuPreview.height!=oh)
                 {
-                    if(_gpuPreview){_gpuPreview.Release();UnityEngine.Object.Destroy(_gpuPreview);}
+                    ReleaseGpuPreview();
                     _gpuPreview=new RenderTexture(ow,oh,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB){name="Local camera debug GPU preview"};
                     _gpuPreview.Create();
                 }
@@ -72,8 +72,9 @@ namespace Vurst
                 _material.SetFloat("_QuarterTurns",frame.RotationDegrees/90);
                 _material.SetFloat("_VerticallyMirrored",frame.VerticallyMirrored?1:0);
                 bool old=GL.sRGBWrite;
+                var previousTarget=RenderTexture.active;
                 try{GL.sRGBWrite=QualitySettings.activeColorSpace==ColorSpace.Linear;Graphics.Blit(_texture,_gpuPreview,_material);}
-                finally{GL.sRGBWrite=old;}
+                finally{GL.sRGBWrite=old;RenderTexture.active=previousTarget;}
             }
             else
             {
@@ -88,10 +89,16 @@ namespace Vurst
             }
             _sequence=frame.Sequence;
         }
+        void ReleaseGpuPreview()
+        {
+            if(!_gpuPreview)return;
+            if(RenderTexture.active==_gpuPreview)RenderTexture.active=null;
+            _gpuPreview.Release();UnityEngine.Object.Destroy(_gpuPreview);_gpuPreview=null;
+        }
         public void Clear()
         {
             if(_texture)UnityEngine.Object.Destroy(_texture);
-            if(_gpuPreview){_gpuPreview.Release();UnityEngine.Object.Destroy(_gpuPreview);}
+            ReleaseGpuPreview();
             if(_material)UnityEngine.Object.Destroy(_material);
             _texture=null;_gpuPreview=null;_material=null;_pixels=null;_sequence=-1;
         }

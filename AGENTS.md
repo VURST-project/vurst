@@ -4,3 +4,4 @@
 - Never commit personal avatars, recordings, local paths, credentials or model weights.
 - Keep English README canonical with a matching Japanese translation.
 - Verify the actual Studio scene and Windows build before claiming functionality; distinguish simulated, build-tested and hardware-verified behavior.
+- Open an issue before substantive implementation or verification changes, and link the pull request to it. Record transient verification outcomes in the issue or PR; keep source documentation limited to durable architecture, setup and usage. Do not include personal environment details.

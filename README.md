@@ -28,4 +28,4 @@ A separate worker receives the newest frame at most ten times a second; no frame
 
 For local OBS verification, launch the player with `-batchmode -force-d3d11 -vurst-spout-validation` to send synthetic geometry only as VURST-Validation for 90 seconds. This mode does not load an avatar or activate capture devices.
 
-See [OBS verification results](docs/obs-validation.md).
+In OBS, install a compatible [Spout2 Capture plugin](https://github.com/Off-World-Live/obs-spout2-plugin/releases), choose the VURST sender, and set the composite mode to Premultiplied Alpha. Use the same GPU for both applications.

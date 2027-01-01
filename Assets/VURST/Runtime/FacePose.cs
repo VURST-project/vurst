@@ -34,6 +34,13 @@ namespace Vurst
         public FacePose WithSmile(float left,float right)=>new FacePose(Jaw,BlinkLeft,BlinkRight,Rotation,GazeDegrees,HasGaze,Roll,left,right);
         public FacePose WithChannels(bool head,bool gaze,bool blinkJaw,bool smile=true,float smileGain=1)=>new FacePose(blinkJaw?Jaw:0,blinkJaw?BlinkLeft:0,blinkJaw?BlinkRight:0,
             head?Rotation:Quaternion.identity,gaze?GazeDegrees:Vector2.zero,gaze&&HasGaze,head?Roll:0,smile?SmileLeft*smileGain:0,smile?SmileRight*smileGain:0);
+        public FacePose StabilizeOrientation(FacePose previous,float strength,bool head,bool gaze)
+        {
+            float amount=Mathf.Clamp01(strength);
+            var rotation=head&&Quaternion.Angle(previous.Rotation,Rotation)<1.2f*amount?previous.Rotation:Rotation;
+            var angles=gaze&&HasGaze&&previous.HasGaze&&Vector2.Distance(previous.GazeDegrees,GazeDegrees)<.9f*amount?previous.GazeDegrees:GazeDegrees;
+            return new FacePose(Jaw,BlinkLeft,BlinkRight,rotation,angles,HasGaze,Roll,SmileLeft,SmileRight);
+        }
         public static FacePose Blend(FacePose a,FacePose b,float t)=>new FacePose(Mathf.Lerp(a.Jaw,b.Jaw,t),
             Mathf.Lerp(a.BlinkLeft,b.BlinkLeft,t),Mathf.Lerp(a.BlinkRight,b.BlinkRight,t),Quaternion.Slerp(a.Rotation,b.Rotation,t),
             Vector2.Lerp(a.GazeDegrees,b.GazeDegrees,t),b.HasGaze,Mathf.Lerp(a.Roll,b.Roll,t),Mathf.Lerp(a.SmileLeft,b.SmileLeft,t),Mathf.Lerp(a.SmileRight,b.SmileRight,t));

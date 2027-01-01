@@ -70,6 +70,19 @@ namespace Vurst
                     {painter.MoveTo(x);painter.LineTo(y);}
                 }
                 painter.Stroke();
+                // Derived neck base (shoulder midpoint) and head centre (ear midpoint) are independent of face mesh landmarks.
+                var ls=points[(int)BodyLandmark.LeftShoulder];var rs=points[(int)BodyLandmark.RightShoulder];
+                var le=points[(int)BodyLandmark.LeftEar];var re=points[(int)BodyLandmark.RightEar];var nose=points[(int)BodyLandmark.Nose];
+                SensingPoint Mid(SensingPoint a,SensingPoint b)=>new SensingPoint((a.X+b.X)*.5f,(a.Y+b.Y)*.5f,(a.Z+b.Z)*.5f);
+                if(BodyRig.Visible(ls)&&BodyRig.Visible(rs)&&BodyRig.Visible(le)&&BodyRig.Visible(re)){
+                    var neck=Mid(ls.Point,rs.Point);var head=Mid(le.Point,re.Point);
+                    bodyPoints.Add(neck);bodyPoints.Add(head);
+                    if(TryProject(rect,neck,out var neckPixel)&&TryProject(rect,head,out var headPixel)){
+                        painter.BeginPath();painter.MoveTo(neckPixel);painter.LineTo(headPixel);
+                        if(BodyRig.Visible(nose)&&TryProject(rect,nose.Point,out var nosePixel))painter.LineTo(nosePixel);
+                        painter.Stroke();
+                    }
+                }
                 foreach(var point in points)if(BodyRig.Visible(point))bodyPoints.Add(point.Point);
             }
             // A single small mesh for all point markers avoids one painter path per landmark.

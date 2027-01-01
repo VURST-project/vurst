@@ -17,6 +17,7 @@ namespace Vurst
         HandRig _handRig;
         BodyRig _bodyRig;
         Quaternion _headRootNeutral;
+        bool _faceHeadTakingOver;
         SmileShapeRig _smileRig;
         string _smileShape="";
         bool _lookAtOwned;
@@ -45,7 +46,7 @@ namespace Vurst
                 _smileRig?.Dispose();_smileRig=null;
                 Avatar = candidate;
                 _trackedHead = null;
-                _handRig = null;_bodyRig=null;
+                _handRig = null;_bodyRig=null;_faceHeadTakingOver=false;
                 _lookAtOwned=false;
                 _smileRig=new SmileShapeRig(Avatar);_smileRig.Configure("");_smileShape="";
                 candidate = null;
@@ -129,11 +130,15 @@ namespace Vurst
             if(!_trackedHead)Avatar.TryGetBoneTransform(HumanBodyBones.Head,out _trackedHead);
             if(_trackedHead){_neutralHead=_trackedHead.localRotation;_headRootNeutral=Quaternion.Inverse(Avatar.transform.rotation)*_trackedHead.rotation;}
         }
-        public void ApplyBody(SensingSample sample,CameraCalibration calibration,float deltaTime,float smoothing,BodyTrackingMode mode=BodyTrackingMode.Full)
+        internal bool BodyHeadActive=>_bodyRig?.OwnsHead??false;
+        internal bool BodyNeckTracked=>_bodyRig?.NeckTracked??false;
+        internal Vector3 BodyHeadAngles=>_bodyRig?.HeadAngles??Vector3.zero;
+        internal void ResetBodyHeadReference()=>_bodyRig?.ResetHeadReference();
+        public void ApplyBody(SensingSample sample,CameraCalibration calibration,float deltaTime,float smoothing,BodyTrackingMode mode=BodyTrackingMode.Full,bool headNeck=true,float stability=.7f)
         {
             if(!Avatar)return;BindHead();
             if(_bodyRig==null){if(mode==BodyTrackingMode.Off)return;_bodyRig=new BodyRig(Avatar);}
-            _bodyRig.Apply(sample,calibration,deltaTime,smoothing,mode);
+            _bodyRig.Apply(sample,calibration,deltaTime,smoothing,mode,headNeck,stability);
         }
         public void ApplyFace(FacePose pose, bool microphoneOwnsMouth,bool compensateBody=false)
         {
@@ -151,9 +156,17 @@ namespace Vurst
             else expression.SetWeight(ExpressionKey.Blink,Mathf.Max(pose.BlinkLeft,pose.BlinkRight));
             BindHead();
             if(_trackedHead){
-                if(compensateBody&&_trackedHead.parent)
-                    _trackedHead.localRotation=Quaternion.Inverse(_trackedHead.parent.rotation)*Avatar.transform.rotation*_headRootNeutral*pose.Rotation;
-                else _trackedHead.localRotation=_neutralHead*pose.Rotation;
+                if(BodyHeadActive)_faceHeadTakingOver=true;
+                else{
+                    Quaternion goal=compensateBody&&_trackedHead.parent?
+                        Quaternion.Inverse(_trackedHead.parent.rotation)*Avatar.transform.rotation*_headRootNeutral*pose.Rotation:
+                        _neutralHead*pose.Rotation;
+                    if(_faceHeadTakingOver){
+                        _trackedHead.localRotation=Quaternion.Slerp(_trackedHead.localRotation,goal,1-Mathf.Exp(-12*Time.unscaledDeltaTime));
+                        if(Quaternion.Angle(_trackedHead.localRotation,goal)<.2f)_faceHeadTakingOver=false;
+                    }
+                    else _trackedHead.localRotation=goal;
+                }
             }
             var look=Avatar.Runtime.LookAt;
             if(pose.HasGaze)

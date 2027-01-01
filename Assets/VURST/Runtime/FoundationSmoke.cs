@@ -674,6 +674,36 @@ namespace Vurst
                 !calibration.TryGaze(measuredFrame,out var neutralGaze)||neutralGaze.sqrMagnitude>.01f)
             {Fail("Neutral camera calibration failed.");yield break;}
             Debug.Log("VURST_FACE_CHANNELS_PASS: 3D pose, gaze and neutral correction");
+            // Stationary alternating landmark noise must be reduced while a deliberate move follows promptly.
+            var stabilizer=new BodyLandmarkStabilizer();
+            SensingSample JitterSample(float x,int i)
+            {
+                var world=new SensingBodyPoint[33];
+                world[(int)BodyLandmark.LeftWrist]=new SensingBodyPoint(new SensingPoint(x,.1f,0),.99f,.99f);
+                return new SensingSample(new SensingFrame(i,1+i/30.0,null,null,null,null,null,null,new SensedBody(world,world)),1);
+            }
+            stabilizer.Update(JitterSample(.2f,0),.7f);
+            float rawRms=0,filteredRms=0;
+            for(int i=1;i<=30;i++){
+                float rawValue=.2f+(i%2==0 ? .007f : -.007f);
+                stabilizer.Update(JitterSample(rawValue,i),.7f);
+                float filtered=stabilizer.Point(BodyLandmark.LeftWrist).Value.x;
+                rawRms+=Mathf.Pow(rawValue-.2f,2);filteredRms+=Mathf.Pow(filtered-.2f,2);
+            }
+            if(filteredRms>rawRms*.40f){Fail("Adaptive body stabilization did not reduce stationary jitter.");yield break;}
+            for(int i=31;i<=35;i++)stabilizer.Update(JitterSample(.5f,i),.7f);
+            if(stabilizer.Point(BodyLandmark.LeftWrist).Value.x<.42f)
+            {Fail("Adaptive body stabilization lagged a deliberate movement.");yield break;}
+            stabilizer.Update(null,.7f);
+            if(stabilizer.Point(BodyLandmark.LeftWrist).HasValue)
+            {Fail("Lost detection retained filtered landmark visibility.");yield break;}
+            var yawDelta=Quaternion.Euler(0,30,0);
+            if(!BodyRig.TryHeadBasis(Vector3.left*.08f,Vector3.right*.08f,Vector3.forward*.1f,Vector3.forward*.06f,out var headBasis)||
+                !BodyRig.TryHeadBasis(yawDelta*(Vector3.left*.08f),yawDelta*(Vector3.right*.08f),yawDelta*(Vector3.forward*.1f),yawDelta*(Vector3.forward*.06f),out var turnedHead)||
+                Mathf.Abs(Quaternion.Angle(headBasis,turnedHead)-30)>.1f)
+            {Fail("Independent body head basis failed.");yield break;}
+            Debug.Log($"VURST_BODY_STABILITY_PASS: stationary RMS ratio {Mathf.Sqrt(filteredRms/rawRms):F2}, deliberate motion and body head basis");
+
             var vertices = new Vector3[21];
             var frame = new TrackingFrame(1,true,Quaternion.identity,2,vertices,null);
             vertices[0] = Vector3.one;
@@ -862,6 +892,38 @@ namespace Vurst
                 if(Quaternion.Angle(armNeutral,upperArm.localRotation)>.01f||Quaternion.Angle(chestNeutral,chest.localRotation)>.01f)
                 {Fail("Disabling body tracking did not restore authored pose.");yield break;}
                 Debug.Log("VURST_BODY_MODE_PASS: seated lean, stationary lower body, short hold, A-pose rest, authored pose reset");
+                // Body-only head/neck reference, no face landmarks or expression data.
+                var neckControl=control.GetBoneTransform(HumanBodyBones.Neck);
+                var headControl=control.GetBoneTransform(HumanBodyBones.Head);
+                if(neckControl&&headControl)
+                {
+                    B(BodyLandmark.LeftShoulder,.24f,-.45f,0);B(BodyLandmark.RightShoulder,-.24f,-.45f,0);
+                    Vector3 earCenter=new Vector3(0,-.67f,-.01f);
+                    var headLandmarks=new[]{BodyLandmark.LeftEar,BodyLandmark.RightEar,BodyLandmark.Nose,BodyLandmark.LeftEye,BodyLandmark.RightEye};
+                    var headOffsets=new[]{new Vector3(.075f,0,0),new Vector3(-.075f,0,0),new Vector3(0,.02f,-.09f),new Vector3(.035f,-.02f,-.06f),new Vector3(-.035f,-.02f,-.06f)};
+                    SensingSample BodyHeadSample(Quaternion turn,Vector3 shift,long sequence){
+                        for(int i=0;i<headLandmarks.Length;i++){
+                            var v=earCenter+shift+turn*headOffsets[i];B(headLandmarks[i],v.x,v.y,v.z);
+                        }
+                        return new SensingSample(new SensingFrame(sequence,sequence*.03,null,null,null,null,null,null,new SensedBody(bodyPoints,bodyPoints)),1);
+                    }
+                    session.ApplyBody(BodyHeadSample(Quaternion.identity,Vector3.zero,6),new CameraCalibration(),0,25,BodyTrackingMode.Upper);
+                    var neckRest=neckControl.localRotation;var headWorldRest=headControl.rotation;
+                    session.ApplyBody(BodyHeadSample(Quaternion.Euler(0,30,12),new Vector3(.05f,0,-.04f),7),new CameraCalibration(),0,25,BodyTrackingMode.Upper);
+                    if(!session.BodyHeadActive||!session.BodyNeckTracked||Quaternion.Angle(neckRest,neckControl.localRotation)<5||
+                        Quaternion.Angle(headWorldRest,headControl.rotation)<15)
+                    {Fail("Body-only head/neck did not drive independent skeleton joints.");yield break;}
+                    var bodyDrivenHead=headControl.localRotation;session.ApplyFace(default,false,true);
+                    if(Quaternion.Angle(bodyDrivenHead,headControl.localRotation)>.01f)
+                    {Fail("Facial head channel overrode body head pose.");yield break;}
+                    session.ApplyBody(null,new CameraCalibration(),.1f,25,BodyTrackingMode.Upper);
+                    if(!session.BodyHeadActive){Fail("Body head did not hold briefly on occlusion.");yield break;}
+                    for(int i=0;i<7;i++)session.ApplyBody(null,new CameraCalibration(),.1f,25,BodyTrackingMode.Upper);
+                    if(session.BodyHeadActive){Fail("Body head failed to release to face tracking after loss.");yield break;}
+                    session.ApplyBody(null,new CameraCalibration(),0,25,BodyTrackingMode.Off);
+                    Debug.Log("VURST_BODY_HEAD_NECK_PASS: loaded model separate head/neck, no facial override, occlusion handoff");
+                }
+
 
                 // If the loaded model has a mouth-only morph, verify local shape values on the live renderer.
                 if(session.SmileBinding=="左右シェイプ")

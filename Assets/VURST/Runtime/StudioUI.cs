@@ -110,7 +110,7 @@ namespace Vurst
         Slider _fov;
         SceneOrientationGizmo _orientation;
         bool _syncingCamera;
-        Toggle _headChannel,_gazeChannel,_blinkChannel,_handChannel,_smileChannel,_gazeInvertX,_gazeInvertY;
+        Toggle _headChannel,_bodyHeadNeck,_gazeChannel,_blinkChannel,_handChannel,_smileChannel,_gazeInvertX,_gazeInvertY;
         DropdownField _bodyModeChoice;
         BodyTrackingMode _bodyModeAtStart;
         BodyTrackingMode BodyMode=>(BodyTrackingMode)Mathf.Clamp(_bodyModeChoice?.index??0,0,2);
@@ -150,7 +150,8 @@ namespace Vurst
         FloatField _horizontalFovField,_verticalFovField;
         bool _autoFov=true,_driverFovApplied;
         Toggle _autoFovToggle;
-        Slider _smoothingControl,_micGainControl;
+        Slider _smoothingControl,_stabilityControl,_micGainControl;
+        float _poseStability=.7f;
         DropdownField _outputRateChoice,_sensingRateChoice;
         string _preferredDeviceId="",_loadedAvatarPath="",_settingsPath,_lastSettingsJson;
         bool _refreshingDevices,_settingsEnabled,_settingsReady;
@@ -481,7 +482,7 @@ namespace Vurst
             var calibrate=new Button(()=>{
                 var sample=_sensing?.Latest;
                 if(_sensing!=null&&_sensing.Active&&sample!=null&&sample.Frame.TimestampSeconds>=_cropChangedAt&&Time.realtimeSinceStartupAsDouble-sample.Frame.TimestampSeconds<.75&&_calibration.CaptureNeutral(sample.Frame))
-                {_calibrationState.text="校正済み";_smoothedFace=default;}
+                {_calibrationState.text="校正済み";_avatar.ResetBodyHeadReference();_smoothedFace=default;}
                 else _calibrationState.text="顔を検出できません";
             }){text="校正"};
             row.Add(calibrate);
@@ -652,7 +653,7 @@ namespace Vurst
             SyncCropFields();_cropLayer?.MarkDirtyRepaint();
             if(before==_crop.Bounds)return;
             _cropChangedAt=Time.realtimeSinceStartupAsDouble;
-            _calibration.ResetNeutral();_faceCorrespondence.ResetResponse();RefreshFaceCorrespondenceStatus();if(_calibrationState!=null)_calibrationState.text="未校正";
+            _calibration.ResetNeutral();_avatar.ResetBodyHeadReference();_faceCorrespondence.ResetResponse();RefreshFaceCorrespondenceStatus();if(_calibrationState!=null)_calibrationState.text="未校正";
             _smoothedFace=default;
             if(!_cropEditing)RefreshCameraPreview(true);
         }
@@ -686,14 +687,14 @@ namespace Vurst
                 CameraDebugPreview.Dimensions(sample.Source,out int w,out int h);
                 _cameraDebugStatus.text=$"推論画像 {w} × {h} · {sample.InferenceMilliseconds:F1}ms";
                 var f=sample.Frame;
-                var e=applied.Rotation.eulerAngles;
+                var e=_avatar.BodyHeadActive?_avatar.BodyHeadAngles:applied.Rotation.eulerAngles;
                 float Signed(float a)=>Mathf.DeltaAngle(0,a);
-                string head=_headChannel.value&&f.HasFace?$"{Signed(e.x):F0} / {Signed(e.y):F0} / {Signed(e.z):F0}°":"—";
+                string head=(_avatar.BodyHeadActive||_headChannel.value&&f.HasFace)?$"{Signed(e.x):F0} / {Signed(e.y):F0} / {Signed(e.z):F0}°":"—";
                 string gaze=applied.HasGaze?$"{applied.GazeDegrees.x:F0} / {applied.GazeDegrees.y:F0}°":"—";
                 string blink=_blinkChannel.value&&f.HasFace?$"{applied.BlinkLeft*100:F0} / {applied.BlinkRight*100:F0}%":"—";
                 string smile=_smileChannel.value&&f.HasFace?$"{applied.SmileLeft*100:F0}/{applied.SmileRight*100:F0}%":"—";
                 string jaw=_mic.Active?$"{_mic.Weight*100:F0}% (Mic)":_blinkChannel.value&&f.HasFace?$"{applied.Jaw*100:F0}%":"—";
-                _trackingPreviewData.text=$"検出  顔 {f.FaceLandmarks.Count} · 手 {f.Hands.Count} · 体 {(f.HasBody?"✓":"—")}\n適用  頭部 XYZ {head}\n視線 XY {gaze}\n瞬き L/R {blink} · 口 {jaw}\n口角 {smile} · 手指 {(_handChannel.value?"ON":"OFF")}";
+                _trackingPreviewData.text=$"検出  顔 {f.FaceLandmarks.Count} · 手 {f.Hands.Count} · 体 {(f.HasBody?"✓":"—")}\n適用  頭部{(_avatar.BodyHeadActive?"（姿勢）":"（顔）")} {head}\n視線 XY {gaze}\n瞬き L/R {blink} · 口 {jaw}\n口角 {smile} · 手指 {(_handChannel.value?"ON":"OFF")}";
             }
             return true;
         }
@@ -953,9 +954,11 @@ namespace Vurst
                 _trackingStatus.text=_sensing.Status;SyncCaptureHeader();
             });
             var channels=Section(tracking,"部位・平滑化");
-            _headChannel=new Toggle("頭部"){value=true};_gazeChannel=new Toggle("視線"){value=true};_blinkChannel=new Toggle("瞬き・顎"){value=true};_handChannel=new Toggle("手指"){value=true};
+            _headChannel=new Toggle("顔向き"){value=true};_bodyHeadNeck=new Toggle("首・頭（ボディ）"){value=true,name="body-head-neck"};_gazeChannel=new Toggle("視線"){value=true};_blinkChannel=new Toggle("瞬き・顎"){value=true};_handChannel=new Toggle("手指"){value=true};
             _smileChannel=new Toggle("口角"){value=true,name="smile-channel"};
-            foreach(var c in new[]{_headChannel,_gazeChannel,_blinkChannel,_smileChannel,_handChannel})channels.Add(c);
+            foreach(var c in new[]{_bodyHeadNeck,_headChannel,_gazeChannel,_blinkChannel,_smileChannel,_handChannel})channels.Add(c);
+            channels.Add(new Button(()=>_avatar.ResetBodyHeadReference()){text="姿勢基準を取り直す",name="body-head-reference"});
+            _contextTips.Attach(channels,_bodyHeadNeck,"肩・耳・鼻から首と頭の姿勢を独立推定します。検出できないときは顔向きへ戻ります。");
             _smileBinding=new Label("VRM未読込");channels.Add(_smileBinding);
             _smileShapeChoice=Choice(channels,"口角シェイプ",new[]{"自動","なし"},0);
             _smileShapeChoice.RegisterValueChangedCallback(_=>{
@@ -971,6 +974,7 @@ namespace Vurst
             _gazeInvertX.RegisterValueChangedCallback(e=>_calibration.InvertGazeX=e.newValue);
             _gazeInvertY.RegisterValueChangedCallback(e=>_calibration.InvertGazeY=e.newValue);
             _smoothingControl=AddSlider(channels,"応答速度",5,50,25,v=>_smoothing=v,"高くすると動きが速く追従し、低くすると滑らかになります。");
+            _stabilityControl=AddSlider(channels,"揺れ抑制",0,100,70,v=>_poseStability=v/100f,"ボディ検出点の細かな揺れを抑えます。速い動きには追従するよう補正します。");
             CalibrationControls(calibration);
             side=Section(tracking,"計測");
             _performance=new Label("計測待ち");_performance.style.whiteSpace=WhiteSpace.Normal;side.Add(_performance);
@@ -1069,7 +1073,7 @@ namespace Vurst
                 physicalPosition=new Vector3(_calibration.SideOffsetCm,_calibration.HeightOffsetCm,_calibration.DistanceCm),
                 physicalAngles=new Vector3(_calibration.Pitch,_calibration.Yaw,_calibration.Roll),
                 manualHorizontalFov=_manualHfov,manualVerticalFov=_manualVfov,crop=_crop.Bounds,
-                head=_headChannel.value,gaze=_gazeChannel.value,blink=_blinkChannel.value,hands=_handChannel.value,body=BodyMode!=BodyTrackingMode.Off,bodyMode=(int)BodyMode,smile=_smileChannel.value,
+                head=_headChannel.value,gaze=_gazeChannel.value,blink=_blinkChannel.value,hands=_handChannel.value,body=BodyMode!=BodyTrackingMode.Off,bodyMode=(int)BodyMode,bodyHeadNeck=_bodyHeadNeck.value,poseStability=_poseStability,smile=_smileChannel.value,
                 gazeGain=_calibration.GazeGain,gazeDeadZone=_calibration.GazeDeadZone,gazeInvertX=_calibration.InvertGazeX,gazeInvertY=_calibration.InvertGazeY,
                 smileGain=_smileGain,smileShape=_smileShape,inputAdjustment=_inputAdjustment.Values,
                 smoothing=_smoothing,micGain=_micGainControl.value
@@ -1100,7 +1104,7 @@ namespace Vurst
             _calibration.SetPlacement(settings.physicalPosition.y,settings.physicalPosition.z,settings.physicalAngles.x,settings.physicalAngles.y,settings.physicalAngles.z,_manualHfov,_manualVfov,settings.mirror,settings.physicalPosition.x);
             _calibration.ResetNeutral();_calibrationState.text="未校正";_syncCalibrationFields?.Invoke();UpdateCameraIntrinsics();
             SetCrop(settings.crop);
-            _headChannel.SetValueWithoutNotify(settings.head);_gazeChannel.SetValueWithoutNotify(settings.gaze);
+            _headChannel.SetValueWithoutNotify(settings.head);_bodyHeadNeck.SetValueWithoutNotify(settings.bodyHeadNeck);_poseStability=settings.poseStability;_stabilityControl.SetValueWithoutNotify(settings.poseStability*100);_gazeChannel.SetValueWithoutNotify(settings.gaze);
             _blinkChannel.SetValueWithoutNotify(settings.blink);_handChannel.SetValueWithoutNotify(settings.hands);_bodyModeChoice.SetValueWithoutNotify(_bodyModeChoice.choices[SensingProvider.BodyAvailable(_models)?settings.bodyMode:0]);
             _smileShape=settings.smileShape;_smileChannel.SetValueWithoutNotify(settings.smile);_smileGain=settings.smileGain;_smileGainControl.SetValueWithoutNotify(settings.smileGain);
             _calibration.GazeGain=settings.gazeGain;_gazeGainControl.SetValueWithoutNotify(settings.gazeGain);
@@ -1518,9 +1522,10 @@ namespace Vurst
                 if(!trackingActive||sample==null||now-sample.Frame.TimestampSeconds>.75||sample.Frame.TimestampSeconds<_cropChangedAt)sample=null;
                 var target=_faceCorrespondence.Apply(FacePose.From(sample,_calibration),sample);
                 target=target.WithChannels(_headChannel.value,_gazeChannel.value,_blinkChannel.value,_smileChannel.value,_smileGain);
+                if(sample?.Frame.HasFace==true)target=target.StabilizeOrientation(_smoothedFace,_poseStability,_headChannel.value,_gazeChannel.value);
                 float t=sample==null?1:1-Mathf.Exp(-_smoothing*Time.unscaledDeltaTime);
                 _smoothedFace=FacePose.Blend(_smoothedFace,target,t);
-                _avatar.ApplyBody(sample,_calibration,Time.unscaledDeltaTime,_smoothing,trackingActive?BodyMode:BodyTrackingMode.Off);
+                _avatar.ApplyBody(sample,_calibration,Time.unscaledDeltaTime,_smoothing,trackingActive?BodyMode:BodyTrackingMode.Off,_bodyHeadNeck.value,_poseStability);
                 _avatar.ApplyFace(_smoothedFace,_mic.Active,trackingActive&&BodyMode!=BodyTrackingMode.Off&&sample?.Frame.HasFace==true&&_headChannel.value);
                 _avatar.ApplyHands(_handChannel.value?sample:null,Time.unscaledDeltaTime);
                 _pacing.Tracking(FramePacingWindow.Elapsed(poseStart));

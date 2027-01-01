@@ -139,9 +139,12 @@ namespace Vurst
                         float rise=Vector3.Dot(delta,up)/gap;
                         // Reject cheek/eye/nose movement; this is an estimated mouth corner,
                         // not a full semantic vertex correspondence.
-                        if(side<.12f||side>1.05f||below<.3f||below>1.35f||rise<.005f||
-                            (relative-lateral*Vector3.Dot(relative,lateral)-up*Vector3.Dot(relative,up)).magnitude>gap*.9f)continue;
-                        float score=side+.5f*rise-.18f*Mathf.Abs(.72f-below);
+                        // Stylised VRM proportions vary. A mouth-only morph can widen a corner
+                        // without predominantly lifting it; use movement magnitude and broad lip-region bounds.
+                        float movement=delta.magnitude/gap;
+                        if(side<.08f||side>1.3f||below<.18f||below>2.2f||movement<.001f||
+                            (relative-lateral*Vector3.Dot(relative,lateral)-up*Vector3.Dot(relative,up)).magnitude>gap*2f)continue;
+                        float score=side+.35f*Mathf.Max(0,rise)+.15f*movement-.22f*Mathf.Abs(.85f-below);
                         if(score<=best)continue;
                         best=score;point=head.InverseTransformPoint(pos);offset=head.InverseTransformVector(delta);
                     }

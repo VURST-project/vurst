@@ -35,10 +35,10 @@ namespace Vurst
                     if(d<best){best=d;_drag=i;}
                 }
                 if(_drag<0)return;
-                _pointer=e.pointerId;CapturePointer(_pointer);e.StopPropagation();
+                _pointer=e.pointerId;this.CapturePointer(_pointer);e.StopPropagation();
             });
             RegisterCallback<PointerMoveEvent>(e=>{
-                if(_drag<0||e.pointerId!=_pointer||!HasPointerCapture(_pointer))return;
+                if(_drag<0||e.pointerId!=_pointer||!this.HasPointerCapture(_pointer))return;
                 var rect=ImageRect;if(rect.width<1||rect.height<1)return;
                 var normalized=new Vector2(Mathf.Clamp01((e.localPosition.x-rect.x)/rect.width),Mathf.Clamp01((e.localPosition.y-rect.y)/rect.height));
                 Correct?.Invoke(_drag,normalized);e.StopPropagation();
@@ -47,7 +47,7 @@ namespace Vurst
             RegisterCallback<PointerCaptureOutEvent>(_=>{_drag=-1;_pointer=-1;});
             RegisterCallback<PointerCancelEvent>(_=>EndDrag());
         }
-        void EndDrag(){int id=_pointer;_drag=_pointer=-1;if(id>=0&&HasPointerCapture(id))ReleasePointer(id);}
+        void EndDrag(){int id=_pointer;_drag=_pointer=-1;if(id>=0&&this.HasPointerCapture(id))this.ReleasePointer(id);}
         internal bool HasPoints=>_points!=null;
         Rect ImageRect=>_texture?TrackingPreviewOverlay.FitImage(contentRect.size,_texture.width,_texture.height):default;
         static bool OnImage(Vector2 p)=>p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1;

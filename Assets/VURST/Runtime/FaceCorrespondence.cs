@@ -79,7 +79,7 @@ namespace Vurst
         }
         internal Vector3 LocalPoint(int index,FacePose pose)
             =>Anchors[index]+(SmileDeltas==null?Vector3.zero:SmileDeltas[index]*(index==LeftMouth?pose.SmileLeft:index==RightMouth?pose.SmileRight:0));
-        internal bool TryProjected(Camera camera,FacePose pose,out Vector2[] normalized)
+        internal bool TryProjected(UnityEngine.Camera camera,FacePose pose,out Vector2[] normalized)
         {
             normalized=null;if(!HasAnchors||!camera)return false;
             normalized=new Vector2[Count];
@@ -89,7 +89,7 @@ namespace Vurst
             }
             return true;
         }
-        internal bool CorrectProjected(Camera camera,FacePose pose,int index,Vector2 normalized)
+        internal bool CorrectProjected(UnityEngine.Camera camera,FacePose pose,int index,Vector2 normalized)
         {
             if(!HasAnchors||!camera||index<0||index>=Count)return false;
             var p=camera.WorldToViewportPoint(Head.TransformPoint(LocalPoint(index,pose)));

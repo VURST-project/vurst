@@ -63,7 +63,7 @@ namespace Vurst
             Debug.Log("VURST_FACE_CORRESPONDENCE_PASS: roll/scale invariant lift, asymmetric response, angle gate, reset, per-avatar profiles");
         }
 
-        internal static bool CheckAvatar(AvatarSession avatar,Camera comparison)
+        internal static bool CheckAvatar(AvatarSession avatar,UnityEngine.Camera comparison)
         {
             var correspondence=new FaceCorrespondence();
             correspondence.Bind(avatar,"face-correspondence-fixture.vrm");

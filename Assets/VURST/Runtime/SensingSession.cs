@@ -27,8 +27,9 @@ namespace Vurst
         public float AspectRatio { get; }
         public double InferenceMilliseconds { get; }
         public long ResultIndex { get; }
-        public SensingSample(SensingFrame frame,float aspectRatio,double inferenceMilliseconds=0,long resultIndex=0)
-        { Frame=frame ?? throw new ArgumentNullException(nameof(frame)); AspectRatio=aspectRatio;InferenceMilliseconds=inferenceMilliseconds;ResultIndex=resultIndex; }
+        public CameraFrame Source { get; } // Immutable cropped input, retained only with the latest result.
+        public SensingSample(SensingFrame frame,float aspectRatio,double inferenceMilliseconds=0,long resultIndex=0,CameraFrame source=null)
+        { Frame=frame ?? throw new ArgumentNullException(nameof(frame)); AspectRatio=aspectRatio;InferenceMilliseconds=inferenceMilliseconds;ResultIndex=resultIndex;Source=source; }
     }
 
     /// <summary>One independent worker, one latest-frame mailbox, one latest result; no unbounded queues.
@@ -99,7 +100,7 @@ namespace Vurst
                     lock(_gate)
                     {
                         if(!_active)break;
-                        _latest=new SensingSample(frame,aspect,inferenceMs,++_resultIndex);
+                        _latest=new SensingSample(frame,aspect,inferenceMs,++_resultIndex,input);
                         _status=$"Face: {(frame.HasFace ? "yes" : "no")} / Hands: {frame.Hands.Count}";
                     }
                 }

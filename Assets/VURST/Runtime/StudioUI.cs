@@ -149,7 +149,12 @@ namespace Vurst
 
         Toggle _cameraDebugToggle;
         VisualElement _cameraDebugPanel,_calibrationComparisonPanel;
-        Label _cameraPreviewTitle,_comparisonStatus;
+        Label _cameraPreviewTitle,_comparisonStatus,_trackingPreviewData;
+        Toggle _trackingPreviewToggle;
+        TrackingPreviewOverlay _trackingPreviewOverlay;
+        double _nextTrackingReadout;
+        SensingSample _shownTrackingSample;
+
         Image _comparisonImage;
         Image _cameraDebugImage;
         CameraDebugPreview _cameraDebug;
@@ -296,6 +301,8 @@ namespace Vurst
             }
             _diagnosticRow?.EnableInClassList("crop-editor-active",fullCrop);
             if(_cropLayer!=null){_cropLayer.style.display=fullCrop?DisplayStyle.Flex:DisplayStyle.None;_cropLayer.MarkDirtyRepaint();}
+            if(_trackingPreviewToggle!=null)_trackingPreviewToggle.style.display=_activeTab==2&&!fullCrop?DisplayStyle.Flex:DisplayStyle.None;
+            if(!WantsTrackingPreview)ClearTrackingPreview();
         }
         void SyncCameraFields()
         {
@@ -525,17 +532,53 @@ namespace Vurst
             if(edit&&_cameraDebugToggle!=null)_cameraDebugToggle.value=true;
             SyncDiagnostics();RefreshCameraPreview(true);
         }
+        bool WantsTrackingPreview=>_activeTab==2&&!_cropEditing&&(_cameraDebugToggle?.value??false)&&(_trackingPreviewToggle?.value??false);
+        void ClearTrackingPreview()
+        {
+            _trackingPreviewOverlay?.SetFrame(null,null);
+            _shownTrackingSample=null;_nextTrackingReadout=0;
+            if(_trackingPreviewData!=null)_trackingPreviewData.style.display=DisplayStyle.None;
+        }
+        internal bool TryShowTrackingPreview(SensingSample sample,FacePose applied,double now)
+        {
+            if(!WantsTrackingPreview||sample?.Source==null||sample.Source.Sequence!=sample.Frame.Sequence||
+                sample.Source.TimestampSeconds!=sample.Frame.TimestampSeconds||
+                now-sample.Frame.TimestampSeconds>.75||sample.Frame.TimestampSeconds<_cropChangedAt)
+            {ClearTrackingPreview();return false;}
+            // Use the exact source snapshot, not a newer capture frame. A cropped source is already cropped.
+            _cameraDebug.UpdateFrame(sample.Source);
+            _cameraDebugImage.image=_cameraDebug.Texture;
+            _trackingPreviewOverlay.SetFrame(sample.Frame,_cameraDebug.Texture);
+            _trackingPreviewData.style.display=DisplayStyle.Flex;
+            if(!ReferenceEquals(_shownTrackingSample,sample)||now>=_nextTrackingReadout)
+            {
+                _shownTrackingSample=sample;_nextTrackingReadout=now+.15;
+                CameraDebugPreview.Dimensions(sample.Source,out int w,out int h);
+                _cameraDebugStatus.text=$"推論画像 {w} × {h} · {sample.InferenceMilliseconds:F1}ms";
+                var f=sample.Frame;
+                var e=applied.Rotation.eulerAngles;
+                float Signed(float a)=>Mathf.DeltaAngle(0,a);
+                string head=_headChannel.value&&f.HasFace?$"{Signed(e.x):F0} / {Signed(e.y):F0} / {Signed(e.z):F0}°":"—";
+                string gaze=applied.HasGaze?$"{applied.GazeDegrees.x:F0} / {applied.GazeDegrees.y:F0}°":"—";
+                string blink=_blinkChannel.value&&f.HasFace?$"{applied.BlinkLeft*100:F0} / {applied.BlinkRight*100:F0}%":"—";
+                string jaw=_mic.Active?$"{_mic.Weight*100:F0}% (Mic)":_blinkChannel.value&&f.HasFace?$"{applied.Jaw*100:F0}%":"—";
+                _trackingPreviewData.text=$"検出  顔 {f.FaceLandmarks.Count} · 手 {f.Hands.Count}\n適用  頭部 XYZ {head}\n視線 XY {gaze}\n瞬き L/R {blink} · 口 {jaw}\n手指 {(_handChannel.value?"ON":"OFF")}";
+            }
+            return true;
+        }
         void RefreshCameraPreview(bool clear=false){
             if(_cameraDebug==null||_cameraDebugImage==null)return;
-            if(clear){_cameraDebugImage.image=null;_cameraDebug.Clear();}
+            if(clear){ClearTrackingPreview();_cameraDebugImage.image=null;_cameraDebug.Clear();}
             bool comparing=_activeTab==3;
             if(!comparing&&(_cameraDebugToggle==null||!_cameraDebugToggle.value||_activeTab!=2))return;
             var frame=_capture?.LatestFrame;
-            if(frame==null||Time.realtimeSinceStartupAsDouble-frame.TimestampSeconds>1)return;
+            if(frame==null||Time.realtimeSinceStartupAsDouble-frame.TimestampSeconds>1){ClearTrackingPreview();return;}
+            if(WantsTrackingPreview&&_sensing!=null&&_sensing.Active&&TryShowTrackingPreview(_shownTrackingSample,_smoothedFace,Time.realtimeSinceStartupAsDouble))return;
             UpdatePreviewFrame(frame,comparing);
         }
         internal void UpdatePreviewFrame(CameraFrame frame,bool comparing)
         {
+            ClearTrackingPreview();
             if(comparing)
             {
                 CameraDebugPreview.Dimensions(frame,out int w,out int h);
@@ -748,7 +791,7 @@ namespace Vurst
             });
             _cameraDebug=new CameraDebugPreview();
             _cameraDebugToggle=new Toggle("カメラプレビュー") { name="camera-debug-toggle" };
-            side.Add(_cameraDebugToggle);_contextTips.Attach(side,_cameraDebugToggle,"入力画像のみローカル表示します。OBS出力には含まれません。");
+            side.Add(_cameraDebugToggle);_contextTips.Attach(side,_cameraDebugToggle,"入力画像と検出点をローカル表示します。OBS出力には含まれません。");
             CropControls(tracking);
             side=Section(tracking,"推論");
             _models=System.IO.Path.Combine(Application.streamingAssetsPath,"Models");
@@ -762,7 +805,7 @@ namespace Vurst
             _trackingStatus=new Label(_sensingAvailable()?"OFF":"モデル未導入") { name="tracking-status" };side.Add(_trackingStatus);
             _contextTips.Attach(side,_trackingToggle,"カメラをONにしてから有効にします。");
             _trackingToggle.RegisterValueChangedCallback(evt=>{
-                if(!evt.newValue){_sensing.Stop();_trackingStatus.text="OFF";_sensingResolution.SetEnabled(true);SyncCaptureHeader();return;}
+                if(!evt.newValue){_sensing.Stop();ClearTrackingPreview();RefreshCameraPreview(true);_trackingStatus.text="OFF";_sensingResolution.SetEnabled(true);SyncCaptureHeader();return;}
                 _sensingEdge=SensingEdges[_sensingResolution.index];
                 if(!_capture.Active||!_sensingAvailable()||!_sensing.TryStart()){
                     _trackingToggle.SetValueWithoutNotify(false);
@@ -806,10 +849,18 @@ namespace Vurst
             var diagnosticRow=new VisualElement();_diagnosticRow=diagnosticRow;diagnosticRow.AddToClassList("diagnostic-row");preview.Add(diagnosticRow);
             _cameraDebugPanel=new VisualElement();_cameraDebugPanel.AddToClassList("camera-debug-panel");
             _cameraDebugPanel.style.display=DisplayStyle.None;
-            _cameraPreviewTitle=(Label)LeftLabel("カメラプレビュー");_cameraDebugPanel.Add(_cameraPreviewTitle);
+            var previewHeader=new VisualElement();previewHeader.AddToClassList("tracking-preview-header");
+            _cameraPreviewTitle=(Label)LeftLabel("カメラプレビュー");previewHeader.Add(_cameraPreviewTitle);
+            _trackingPreviewToggle=new Toggle("検出点"){name="tracking-preview-toggle",value=true,tooltip="推論に使った画像と検出点・適用値をローカル表示"};
+            previewHeader.Add(_trackingPreviewToggle);_cameraDebugPanel.Add(previewHeader);
+            _trackingPreviewToggle.RegisterValueChangedCallback(_=>RefreshCameraPreview(true));
             _cameraDebugImage=new Image{scaleMode=ScaleMode.ScaleToFit};_cameraDebugImage.AddToClassList("camera-debug-image");
-            _cameraPreviewSurface=new VisualElement();_cameraPreviewSurface.AddToClassList("camera-preview-surface");_cameraDebugPanel.Add(_cameraPreviewSurface);
-            _cameraDebugImage.pickingMode=PickingMode.Ignore;_cameraPreviewSurface.Add(_cameraDebugImage);BindCropOverlay();
+            var previewBody=new VisualElement();previewBody.AddToClassList("tracking-preview-body");_cameraDebugPanel.Add(previewBody);
+            _cameraPreviewSurface=new VisualElement();_cameraPreviewSurface.AddToClassList("camera-preview-surface");previewBody.Add(_cameraPreviewSurface);
+            _cameraDebugImage.pickingMode=PickingMode.Ignore;_cameraPreviewSurface.Add(_cameraDebugImage);
+            _trackingPreviewOverlay=new TrackingPreviewOverlay();_cameraPreviewSurface.Add(_trackingPreviewOverlay);BindCropOverlay();
+            _trackingPreviewData=new Label{name="tracking-preview-data"};_trackingPreviewData.AddToClassList("tracking-preview-data");
+            _trackingPreviewData.style.display=DisplayStyle.None;previewBody.Add(_trackingPreviewData);
             _cameraDebugStatus=new Label("入力待ち");_cameraDebugPanel.Add(_cameraDebugStatus);
             diagnosticRow.Add(_cameraDebugPanel);
             _calibrationComparisonPanel=new VisualElement{name="calibration-comparison-panel"};
@@ -1251,12 +1302,12 @@ namespace Vurst
                     if(frame!=null)
                     {
                         double age=now-frame.TimestampSeconds;
-                        if(age>1){_cameraStatus.text=$"入力停止 · {age:F1}s";_cameraDebugImage.image=null;_cameraDebug.Clear();}
+                        if(age>1){_cameraStatus.text=$"入力停止 · {age:F1}s";ClearTrackingPreview();_cameraDebugImage.image=null;_cameraDebug.Clear();}
                         else if(now-_metricStart>=.5)
                         {
                             _cameraStatus.text=$"{frame.Width} × {frame.Height}";
                         }
-                        if((_activeTab==3||_cameraDebugToggle.value)&&now-_metricStart>=.5)
+                        if((_activeTab==3||_cameraDebugToggle.value)&&_shownTrackingSample==null&&now-_metricStart>=.5)
                             _cameraDebugStatus.text=age>1?"入力停止":$"{frame.Width} × {frame.Height} · {frame.RotationDegrees}°";
                     }
                     else if(now-_captureStarted>2){_cameraStatus.text="入力待ち";_cameraStatus.tooltip=_capture.ProviderStatus;}
@@ -1292,6 +1343,13 @@ namespace Vurst
                 _avatar.ApplyHands(_handChannel.value?sample:null,Time.unscaledDeltaTime);
                 _pacing.Tracking(FramePacingWindow.Elapsed(poseStart));
             }
+            // Poll inference completion independently of capture cadence, so the overlay and
+            // the applied avatar pose always share the current result rather than a newer image.
+            if(WantsTrackingPreview&&trackingActive&&_capture?.LatestFrame!=null&&now-_capture.LatestFrame.TimestampSeconds<=1)
+            {
+                if(!TryShowTrackingPreview(sample,_smoothedFace,now)&&_shownTrackingSample==null)RefreshCameraPreview();
+            }
+            else if(_shownTrackingSample!=null){ClearTrackingPreview();RefreshCameraPreview(true);}
             _trackingWasActive=trackingActive;
             double interval=now-_metricStart;
             if(interval>=.5)

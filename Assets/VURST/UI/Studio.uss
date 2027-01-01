@@ -111,3 +111,10 @@ Label { color: #f2f0eb; }
 .vrm-active-check { color: #b8d4f4; font-size: 14px; flex-shrink: 0; margin-left: 4px; }
 .vrm-history-remove { width: 26px; min-height: 26px; height: 26px; margin-left: 3px; padding: 0; flex-shrink: 0; border-width: 0; background-color: rgba(0,0,0,0); font-size: 18px; color: #b8bcc4; }
 .vrm-history-remove:hover { color: #f2f0eb; background-color: #343b46; }
+
+.tracking-preview-header { flex-direction: row; align-items: center; justify-content: space-between; }
+.tracking-preview-header > Label { flex-grow: 1; min-width: 0; }
+.tracking-preview-header > Toggle { flex-shrink: 0; margin-left: 8px; }
+.tracking-preview-body { flex-grow: 1; flex-basis: 0; min-height: 0; min-width: 0; flex-direction: row; }
+.tracking-preview-body > .camera-preview-surface { flex-basis: 0; min-width: 0; }
+.tracking-preview-data { width: 222px; flex-shrink: 1; min-width: 0; font-size: 12px; white-space: normal; color: #d6d9df; margin-left: 8px; padding: 4px 6px; align-self: center; background-color: #191c21; }

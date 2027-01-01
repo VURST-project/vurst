@@ -15,7 +15,29 @@ namespace Vurst
         [SerializeField] SpoutSender _sender;
         [SerializeField] RenderTexture _output;
         [SerializeField] StyleSheet _style;
-        Label _status, _meter;
+        Label _status, _meter, _renderMetric, _cameraBadge, _micBadge, _spoutBadge, _calibrationState;
+        readonly System.Collections.Generic.List<VisualElement> _pages=new();
+        readonly System.Collections.Generic.List<Button> _tabs=new();
+        ContextTips _contextTips;
+        int _activeTab;
+        FloatField[] _virtualPosition,_virtualRotation;
+        DropdownField _projection;
+        Slider _fov;
+        VisualElement _orientation;
+        bool _syncingCamera;
+        int _gizmoMode;
+        Toggle _headChannel,_gazeChannel,_blinkChannel,_handChannel;
+        float _smoothing=25;
+        PhysicalCameraViewport _physicalViewport;
+        VisualElement _virtualViewport,_diagnosticRow,_cameraPreviewSurface,_cropLayer;
+        System.Action _syncCalibrationFields;
+        readonly CameraInputCrop _crop=new();
+        FloatField[] _cropFields;
+        Button _cropEditButton;
+        bool _cropEditing,_cropDragging;
+        Rect _cropDraft;
+        double _cropChangedAt;
+
         TextField _path;
         Toggle _transparent;
         Color _background = new Color(.12f, .15f, .18f);
@@ -53,8 +75,266 @@ namespace Vurst
         bool _trackingWasActive;
         string _models;
         public CameraFrame LatestCameraFrame => _capture?.LatestFrame;
-        VisualElement LeftLabel(string title) => new Label(title) { name = "section" };
+        internal RenderTexture CalibrationPreviewTexture=>_physicalViewport?.LocalTexture;
+        internal ContextTips ContextHelp=>_contextTips;
+        internal Rect CropBounds=>_crop.Bounds;
 
+
+        VisualElement LeftLabel(string title)
+        {
+            var label=new Label(title){name="section"};var font=Resources.Load<Font>("VurstUI/LINESeedJP-Bold");
+            if(font)label.style.unityFontDefinition=FontDefinition.FromFont(font);return label;
+        }
+        static Texture2D Art(string id)=>Resources.Load<Texture2D>("VurstUI/"+id);
+        static Image Icon(string id)=>new Image{image=Art(id),scaleMode=ScaleMode.ScaleToFit, pickingMode=PickingMode.Ignore};
+        Button IconButton(string id,string tooltip,System.Action action,string label=null)
+        {
+            var b=new Button(action){tooltip=tooltip};
+            b.AddToClassList("icon-button");var i=Icon(id);i.AddToClassList("ui-icon");b.Add(i);
+            if(!string.IsNullOrEmpty(label))b.Add(new Label(label));
+            return b;
+        }
+        VisualElement Section(VisualElement parent,string title)
+        {
+            var panel=new VisualElement();panel.AddToClassList("section-panel");
+            var frame=Art("panel_rect_simple_02");
+            if(frame){panel.style.backgroundImage=new StyleBackground(frame);panel.style.unitySliceLeft=4;panel.style.unitySliceRight=4;panel.style.unitySliceTop=4;panel.style.unitySliceBottom=4;panel.style.unityBackgroundImageTintColor=new Color(.13f,.15f,.18f);}
+            panel.Add(LeftLabel(title));parent.Add(panel);return panel;
+        }
+        ScrollView Page(VisualElement parent,VisualElement tabs,string title,string icon,int index)
+        {
+            var page=new ScrollView(){name="studio-page-"+index};page.AddToClassList("inspector-page");
+            var button=IconButton(icon,title,()=>SelectTab(index),title);button.name="studio-tab-"+index;button.AddToClassList("studio-tab");
+            _pages.Add(page);_tabs.Add(button);tabs.Add(button);parent.Add(page);return page;
+        }
+        public void SelectTab(int index)
+        {
+            if(index<0||index>=_pages.Count)return;
+            _activeTab=index;
+            for(int i=0;i<_pages.Count;i++){_pages[i].style.display=i==index?DisplayStyle.Flex:DisplayStyle.None;_tabs[i].EnableInClassList("selected",i==index);}
+            _contextTips?.Hide();
+            if(_cropEditing&&index!=2)SetCropEditing(false);
+            SyncDiagnostics();
+        }
+        void SyncDiagnostics()
+        {
+            bool fullCrop=_cropEditing && _activeTab==2;
+            if(_virtualViewport!=null)_virtualViewport.style.display=_activeTab==3||fullCrop?DisplayStyle.None:DisplayStyle.Flex;
+            _physicalViewport?.SetActive(_activeTab==3);
+            if(_cameraDebugPanel!=null&&_cameraDebugToggle!=null){
+                _cameraDebugPanel.style.display=_cameraDebugToggle.value&&(_activeTab==2||_activeTab==3)?DisplayStyle.Flex:DisplayStyle.None;
+                _cameraDebugPanel.EnableInClassList("crop-editor-active",fullCrop);
+            }
+            _diagnosticRow?.EnableInClassList("crop-editor-active",fullCrop);
+            if(_cropLayer!=null){_cropLayer.style.display=fullCrop?DisplayStyle.Flex:DisplayStyle.None;_cropLayer.MarkDirtyRepaint();}
+        }
+        void SyncCameraFields()
+        {
+            _syncingCamera=true;
+            void Sync(FloatField[] fields,Vector3 value){if(fields==null)return;for(int i=0;i<3;i++)fields[i].SetValueWithoutNotify(Mathf.Round(value[i]*100)/100f);}
+            Sync(_virtualPosition,_camera.Position);
+            Sync(_virtualRotation,new Vector3(_camera.Pitch,_camera.Yaw,_camera.Roll));
+            _projection?.SetValueWithoutNotify(_camera.Orthographic?"平行":"透視");
+            _fov?.SetValueWithoutNotify(_camera.Fov);
+            _orientation?.MarkDirtyRepaint();
+            _syncingCamera=false;
+        }
+        void CameraControls(VisualElement parent)
+        {
+            var box=Section(parent,"仮想カメラ");
+            var title=box.Q<Label>("section");title.RemoveFromHierarchy();
+            var titleRow=new VisualElement();titleRow.AddToClassList("section-header");title.style.flexGrow=1;titleRow.Add(title);
+            var reset=IconButton("ic_system_rotate-counterclockwise_01","視点リセット",()=>{_camera.ResetPose();SyncCameraFields();});
+            reset.AddToClassList("section-reset");titleRow.Add(reset);box.Insert(0,titleRow);
+            FloatField[] Coordinates(string label,string name,System.Action<Vector3> change)
+            {
+                var caption=new Label(label);caption.AddToClassList("coordinate-label");box.Add(caption);_contextTips.Attach(box,caption,name=="virtual-position"?"XYZの座標をメートル単位で指定します。":"XYZ軸の回転を度数で指定します。");
+                var row=new VisualElement();row.AddToClassList("coordinate-row");row.name=name;box.Add(row);
+                var result=new FloatField[3];
+                for(int i=0;i<3;i++)
+                {
+                    var field=new FloatField(new[]{"X","Y","Z"}[i]){isDelayed=true};field.AddToClassList("axis-field");result[i]=field;row.Add(field);
+                    field.RegisterValueChangedCallback(_=>{if(!_syncingCamera){change(new Vector3(result[0].value,result[1].value,result[2].value));SyncCameraFields();}});
+                }
+                return result;
+            }
+            _virtualPosition=Coordinates("位置 (m)","virtual-position",v=>_camera.SetPosition(v));
+            _virtualRotation=Coordinates("回転 (°)","virtual-rotation",v=>{_camera.Pitch=Mathf.Clamp(v.x,-89,89);_camera.Yaw=Mathf.Repeat(v.y+180,360)-180;_camera.Roll=Mathf.Repeat(v.z+180,360)-180;});
+            _projection=Choice(box,"投影",new[]{"透視","平行"},0);_projection.RegisterValueChangedCallback(e=>{if(!_syncingCamera)_camera.Orthographic=_projection.index==1;});
+            _contextTips.Attach(box,_projection,"透視は遠近感があり、平行は距離で大きさが変わりません。");
+            _fov=new Slider("FOV",15,90){value=_camera.Fov,showInputField=true};box.Add(_fov);
+            _fov.RegisterValueChangedCallback(e=>{if(!_syncingCamera)_camera.Fov=e.newValue;});
+            _contextTips.Attach(box,_fov,"仮想カメラの垂直画角。小さいほど望遠になります。");
+            SyncCameraFields();
+        }
+        void BindGizmo(VisualElement viewport)
+        {
+            var tools=new VisualElement();tools.AddToClassList("gizmo-tools");
+            var modes=new System.Collections.Generic.List<Button>();
+            void Mode(int mode){_gizmoMode=mode;for(int i=0;i<modes.Count;i++)modes[i].EnableInClassList("selected",i==mode);}
+            modes.Add(IconButton("ic_system_rotate-counterclockwise_01","回転",()=>Mode(0)));
+            modes.Add(IconButton("ic_system_move_01","移動",()=>Mode(1)));
+            modes.Add(IconButton("ic_system_eye_01","拡大縮小",()=>Mode(2)));
+            foreach(var b in modes)tools.Add(b);
+            tools.Add(IconButton("ic_system_rotate-counterclockwise_01","リセット",()=>{_camera.ResetPose();SyncCameraFields();}));
+            Mode(0);viewport.Add(tools);
+            _orientation=new VisualElement{pickingMode=PickingMode.Ignore};_orientation.AddToClassList("orientation-gizmo");
+            _orientation.generateVisualContent+=ctx=>{
+                var pen=ctx.painter2D;var center=new Vector2(_orientation.contentRect.width*.5f,_orientation.contentRect.height*.5f);
+                var inv=Quaternion.Inverse(Quaternion.Euler(_camera.Pitch,_camera.Yaw,_camera.Roll));
+                void Axis(Vector3 axis,Color color){var v=inv*axis;pen.strokeColor=color;pen.lineWidth=2;pen.BeginPath();pen.MoveTo(center);pen.LineTo(center+new Vector2(v.x,-v.y)*21);pen.Stroke();}
+                Axis(Vector3.right,new Color(.94f,.34f,.32f));Axis(Vector3.up,new Color(.35f,.81f,.42f));Axis(Vector3.forward,new Color(.38f,.63f,1f));
+            };viewport.Add(_orientation);
+            int pointer=-1,mode=0;Vector2 last=default;
+            viewport.RegisterCallback<PointerDownEvent>(e=>{
+                if(e.target!=viewport&&e.target is not Image)return;
+                if(e.button!=0&&e.button!=1&&e.button!=2)return;
+                pointer=e.pointerId;mode=e.button==1||e.button==2?1:_gizmoMode;last=e.position;viewport.CapturePointer(pointer);e.StopPropagation();
+            });
+            viewport.RegisterCallback<PointerMoveEvent>(e=>{
+                if(e.pointerId!=pointer||!viewport.HasPointerCapture(pointer))return;
+                Vector2 d=(Vector2)e.position-last;last=e.position;
+                if(mode==0)_camera.Orbit(d);else if(mode==1)_camera.Pan(d);else _camera.Zoom(-d.y*.015f);
+                SyncCameraFields();e.StopPropagation();
+            });
+            viewport.RegisterCallback<PointerUpEvent>(e=>{if(pointer==e.pointerId){viewport.ReleasePointer(pointer);pointer=-1;e.StopPropagation();}});
+            viewport.RegisterCallback<PointerCaptureOutEvent>(_=>pointer=-1);
+            viewport.RegisterCallback<WheelEvent>(e=>{_camera.Zoom(e.delta.y*.07f);SyncCameraFields();e.StopPropagation();});
+        }
+        void CalibrationControls(VisualElement parent)
+        {
+            var box=Section(parent,"配置・FOV");
+            FloatField Field(string label,float value,string tip=null){var f=new FloatField(label){value=value,isDelayed=true};box.Add(f);if(tip!=null)_contextTips.Attach(box,f,tip);return f;}
+            var side=Field("左右位置 (cm)",_calibration.SideOffsetCm,"目の中心からの左右の距離です。");
+            var height=Field("目との高低差 (cm)",_calibration.HeightOffsetCm,"目の高さより上なら正、下なら負で入力します。");
+            var distance=Field("距離 (cm)",_calibration.DistanceCm,"顔の位置からカメラまでの前方距離です。");
+            var pitch=Field("傾き (°)",_calibration.Pitch);
+            var yaw=Field("左右回転 (°)",_calibration.Yaw);
+            var roll=Field("回転 (°)",_calibration.Roll);
+            var hfov=Field("水平FOV",_calibration.HorizontalFov,"カメラの水平画角。現在は機種の仕様値を入力します。");
+            var vfov=Field("垂直FOV",_calibration.VerticalFov,"カメラの垂直画角。現在は機種の仕様値を入力します。");
+            var mirror=new Toggle("反転"){value=_calibration.Mirror};box.Add(mirror);
+            _syncCalibrationFields=()=>{
+                side.SetValueWithoutNotify(_calibration.SideOffsetCm);height.SetValueWithoutNotify(_calibration.HeightOffsetCm);distance.SetValueWithoutNotify(_calibration.DistanceCm);
+                pitch.SetValueWithoutNotify(_calibration.Pitch);yaw.SetValueWithoutNotify(_calibration.Yaw);roll.SetValueWithoutNotify(_calibration.Roll);
+                hfov.SetValueWithoutNotify(_calibration.HorizontalFov);vfov.SetValueWithoutNotify(_calibration.VerticalFov);
+                mirror.SetValueWithoutNotify(_calibration.Mirror);_physicalViewport?.Refresh();
+            };
+            void Change(){
+                _calibration.SetPlacement(height.value,distance.value,pitch.value,yaw.value,roll.value,hfov.value,vfov.value,mirror.value,side.value);
+                _syncCalibrationFields();
+            }
+            foreach(var f in new[]{side,height,distance,pitch,yaw,roll,hfov,vfov})f.RegisterValueChangedCallback(_=>Change());
+            mirror.RegisterValueChangedCallback(_=>Change());
+            box.Add(new Button(()=>{pitch.value=_calibration.SuggestedPitch;}){text="配置から傾きを計算"});
+            var neutral=Section(parent,"ニュートラル校正");
+            _calibrationState=new Label("未校正");neutral.Add(_calibrationState);
+            var row=new VisualElement();row.AddToClassList("row");neutral.Add(row);
+            var calibrate=new Button(()=>{
+                var sample=_sensing?.Latest;
+                if(_sensing!=null&&_sensing.Active&&sample!=null&&sample.Frame.TimestampSeconds>=_cropChangedAt&&Time.realtimeSinceStartupAsDouble-sample.Frame.TimestampSeconds<.75&&_calibration.CaptureNeutral(sample.Frame))
+                {_calibrationState.text="校正済み";_smoothedFace=default;}
+                else _calibrationState.text="顔を検出できません";
+            }){text="校正"};
+            row.Add(calibrate);
+            row.Add(new Button(()=>{_calibration.ResetNeutral();_calibrationState.text="未校正";}){text="リセット"});
+            _contextTips.Attach(neutral,row,"カメラ正面を自然に見た状態で校正を押すと、姿勢と視線の基準を記録します。");
+        }
+        void ApplyCalibrationPlacement(Vector3 position,Vector3 rotation)
+        {
+            _calibration.SetPlacement(position.y,position.z,rotation.x,rotation.y,rotation.z,_calibration.HorizontalFov,_calibration.VerticalFov,_calibration.Mirror,position.x);
+            _syncCalibrationFields?.Invoke();
+        }
+        void CropControls(VisualElement tracking)
+        {
+            var box=Section(tracking,"入力Crop");
+            _cropEditButton=new Button(()=>SetCropEditing(!_cropEditing)){text="範囲編集",name="crop-edit"};
+            box.Add(_cropEditButton);
+            _contextTips.Attach(box,_cropEditButton,"元画像上でドラッグして推論に使用する範囲を指定します。");
+            _cropFields=new FloatField[4];
+            var labels=new[]{"X (%)","Y (%)","幅 (%)","高さ (%)"};
+            for(int i=0;i<4;i++){
+                var f=new FloatField(labels[i]){isDelayed=true,name="crop-field-"+i};_cropFields[i]=f;box.Add(f);
+                f.RegisterValueChangedCallback(_=>SetCrop(new Rect(_cropFields[0].value/100,_cropFields[1].value/100,_cropFields[2].value/100,_cropFields[3].value/100)));
+            }
+            box.Add(new Button(()=>SetCrop(new Rect(0,0,1,1))){text="リセット"});
+            SyncCropFields();
+        }
+        void SyncCropFields(){
+            if(_cropFields==null)return;var r=_crop.Bounds;
+            var values=new[]{r.x,r.y,r.width,r.height};
+            for(int i=0;i<4;i++)_cropFields[i].SetValueWithoutNotify(Mathf.Round(values[i]*1000)/10);
+        }
+        void SetCrop(Rect r)
+        {
+            var before=_crop.Bounds;
+            try{_crop.SetBounds(r);}catch(System.ArgumentException){SyncCropFields();return;}
+            SyncCropFields();_cropLayer?.MarkDirtyRepaint();
+            if(before==_crop.Bounds)return;
+            _cropChangedAt=Time.realtimeSinceStartupAsDouble;
+            _calibration.ResetNeutral();if(_calibrationState!=null)_calibrationState.text="未校正";
+            _smoothedFace=default;
+            if(!_cropEditing)RefreshCameraPreview(true);
+        }
+        void SetCropEditing(bool edit){
+            _cropEditing=edit;_cropDragging=false;
+            if(_cropEditButton!=null)_cropEditButton.text=edit?"編集完了":"範囲編集";
+            if(edit&&_cameraDebugToggle!=null)_cameraDebugToggle.value=true;
+            SyncDiagnostics();RefreshCameraPreview(true);
+        }
+        void RefreshCameraPreview(bool clear=false){
+            if(_cameraDebug==null||_cameraDebugImage==null)return;
+            if(clear){_cameraDebugImage.image=null;_cameraDebug.Clear();}
+            if(_cameraDebugToggle==null||!_cameraDebugToggle.value||(_activeTab!=2&&_activeTab!=3))return;
+            var frame=_capture?.LatestFrame;
+            if(frame==null||Time.realtimeSinceStartupAsDouble-frame.TimestampSeconds>1)return;
+            _cameraDebug.UpdateFrame(_cropEditing?frame:_crop.Apply(frame));
+            _cameraDebugImage.image=_cameraDebug.Texture;
+            _cropLayer?.MarkDirtyRepaint();
+        }
+        Rect CropImageRect(){
+            if(_cropLayer==null||_cameraDebugImage?.image==null)return default;
+            var size=_cropLayer.contentRect.size;var t=_cameraDebugImage.image;
+            if(size.x<1||size.y<1||t.width<1||t.height<1)return default;
+            float k=Mathf.Min(size.x/t.width,size.y/t.height);
+            Vector2 dim=new Vector2(t.width*k,t.height*k);
+            return new Rect((size-dim)*.5f,dim);
+        }
+        void BindCropOverlay()
+        {
+            _cropLayer=new VisualElement(){name="camera-crop-overlay"};_cropLayer.AddToClassList("camera-crop-overlay");
+            _cameraPreviewSurface.Add(_cropLayer);
+            _cropLayer.generateVisualContent+=ctx=>{
+                var r=CropImageRect();if(r.width<1||r.height<1)return;
+                var c=_cropDragging?_cropDraft:_crop.Bounds;
+                var box=new Rect(r.x+c.x*r.width,r.y+c.y*r.height,c.width*r.width,c.height*r.height);
+                var pen=ctx.painter2D;
+                void Fill(Rect q){if(q.width<=0||q.height<=0)return;pen.fillColor=new Color(0,0,0,.55f);pen.BeginPath();pen.MoveTo(q.min);pen.LineTo(new Vector2(q.xMax,q.yMin));pen.LineTo(q.max);pen.LineTo(new Vector2(q.xMin,q.yMax));pen.ClosePath();pen.Fill();}
+                Fill(new Rect(r.x,r.y,r.width,box.y-r.y));
+                Fill(new Rect(r.x,box.yMax,r.width,r.yMax-box.yMax));
+                Fill(new Rect(r.x,box.y,box.x-r.x,box.height));
+                Fill(new Rect(box.xMax,box.y,r.xMax-box.xMax,box.height));
+                pen.strokeColor=new Color(.32f,.67f,1);pen.lineWidth=2;pen.BeginPath();pen.MoveTo(box.min);pen.LineTo(new Vector2(box.xMax,box.yMin));pen.LineTo(box.max);pen.LineTo(new Vector2(box.xMin,box.yMax));pen.ClosePath();pen.Stroke();
+            };
+            Vector2 first=default;int pointer=-1;
+            Vector2 Normal(Vector2 p,Rect r)=>new Vector2(Mathf.Clamp01((p.x-r.x)/r.width),Mathf.Clamp01((p.y-r.y)/r.height));
+            _cropLayer.RegisterCallback<PointerDownEvent>(e=>{
+                var r=CropImageRect();if(!_cropEditing||e.button!=0||r.width<1||!r.Contains(e.localPosition))return;
+                first=Normal(e.localPosition,r);_cropDraft=new Rect(first,Vector2.zero);_cropDragging=true;pointer=e.pointerId;_cropLayer.CapturePointer(pointer);e.StopPropagation();
+            });
+            _cropLayer.RegisterCallback<PointerMoveEvent>(e=>{
+                if(!_cropDragging||e.pointerId!=pointer||!_cropLayer.HasPointerCapture(pointer))return;
+                var r=CropImageRect();if(r.width<1||r.height<1)return;
+                Vector2 end=Normal(e.localPosition,r);_cropDraft=Rect.MinMaxRect(Mathf.Min(first.x,end.x),Mathf.Min(first.y,end.y),Mathf.Max(first.x,end.x),Mathf.Max(first.y,end.y));_cropLayer.MarkDirtyRepaint();e.StopPropagation();
+            });
+            _cropLayer.RegisterCallback<PointerUpEvent>(e=>{
+                if(!_cropDragging||e.pointerId!=pointer)return;
+                _cropDragging=false;_cropLayer.ReleasePointer(pointer);pointer=-1;
+                if(_cropDraft.width>=.02f&&_cropDraft.height>=.02f)SetCrop(_cropDraft);
+                _cropLayer.MarkDirtyRepaint();e.StopPropagation();
+            });
+            _cropLayer.RegisterCallback<PointerCaptureOutEvent>(_=>{_cropDragging=false;pointer=-1;_cropLayer.MarkDirtyRepaint();});
+        }
         void OnEnable()
         {
             Application.runInBackground=true;
@@ -65,55 +345,76 @@ namespace Vurst
             root.Clear();
             if (_style) root.styleSheets.Add(_style);
             root.AddToClassList("studio");
+            _contextTips=new ContextTips(root);
+            _pages.Clear();_tabs.Clear();
+            var font=Resources.Load<Font>("VurstUI/LINESeedJP-Regular");
+            if(font)root.style.unityFontDefinition=FontDefinition.FromFont(font);
             var header = new VisualElement(); header.AddToClassList("header");
-            header.Add(new Label("VURST") { name = "brand" });
-            header.Add(new Label("Avatar Studio / Foundation"));
+            var brand=new Label("VURST"){name="brand"};var bold=Resources.Load<Font>("VurstUI/LINESeedJP-Bold");
+            if(bold)brand.style.unityFontDefinition=FontDefinition.FromFont(bold);header.Add(brand);
+            var spacer=new VisualElement();spacer.style.flexGrow=1;header.Add(spacer);
+            _cameraBadge=new Label("カメラ OFF");_micBadge=new Label("マイク OFF");_spoutBadge=new Label("Spout OFF");
+            foreach(var badge in new[]{_cameraBadge,_micBadge,_spoutBadge}){badge.AddToClassList("status-badge");header.Add(badge);}
             root.Add(header);
+            var tabs=new VisualElement();tabs.AddToClassList("tabs");root.Add(tabs);
             var body = new VisualElement(); body.AddToClassList("body"); root.Add(body);
-            var side = new ScrollView(); side.AddToClassList("sidebar"); body.Add(side);
-            side.Add(LeftLabel("Avatar"));
-            _path = new TextField("VRM file");
-            side.Add(_path);
-            side.Add(new Button(() => {
+            var preview = new VisualElement(); preview.AddToClassList("preview"); body.Add(preview);
+            var viewport=new VisualElement();_virtualViewport=viewport;viewport.AddToClassList("viewport");preview.Add(viewport);
+            var image = new Image { image = _output, scaleMode = ScaleMode.ScaleToFit, pickingMode=PickingMode.Ignore }; image.AddToClassList("frame"); viewport.Add(image);
+            var local=new Label("ローカル"){pickingMode=PickingMode.Ignore};local.AddToClassList("local-tag");viewport.Add(local);
+            BindGizmo(viewport);
+            _physicalViewport=new PhysicalCameraViewport(_camera,_avatar,_calibration,()=>_calibration.SideOffsetCm,ApplyCalibrationPlacement);
+            preview.Add(_physicalViewport.Element);
+            var inspector=new VisualElement();inspector.AddToClassList("inspector");body.Add(inspector);
+            var scene=Page(inspector,tabs,"シーン","ic_media_video-camera_01",0);
+            var avatar=Page(inspector,tabs,"アバター","ic_social_user_01",1);
+            var tracking=Page(inspector,tabs,"トラッキング","ic_system_eye_01",2);
+            var calibration=Page(inspector,tabs,"校正","ic_system_settings-slider",3);
+            var audio=Page(inspector,tabs,"音声","ic_media_microphone_01",4);
+            var outputPage=Page(inspector,tabs,"出力","ic_system_import_01",5);
+            var tabSpacer=new VisualElement();tabSpacer.style.flexGrow=1;tabs.Add(tabSpacer);
+            _renderMetric=new Label("0 FPS");_renderMetric.AddToClassList("metric");tabs.Add(_renderMetric);
+            var side=Section(avatar,"VRM");
+            _path = new TextField("ファイル");
+            side.Add(_path);_contextTips.Attach(side,_path,"ローカルのVRM 0.x / 1.0を選択します。");
+            side.Add(IconButton("ic_system_import_01","VRMファイル選択",() => {
                 try
                 {
                     var selected=VrmFilePicker.Pick();
                     if(!string.IsNullOrEmpty(selected))_path.value=selected;
                 }
-                catch(System.Exception error){SetStatus("File dialog failed: "+error.Message+"; paste the VRM path directly.");}
-            }) { text = "Browse…" });
-            _load = new Button(Load) { text = "Load avatar" }; side.Add(_load);
-            side.Add(LeftLabel("Output"));
-            _outputResolution=Choice(side,"Resolution",new[]{"960 x 540","1280 x 720","1920 x 1080","2560 x 1440"},2);
+                catch(System.Exception error){SetStatus("ファイル選択失敗");_status.tooltip=error.Message;}
+            },"参照"));
+            _load = new Button(Load) { text = "読込" }; side.Add(_load);
+            side=Section(outputPage,"出力");
+            _outputResolution=Choice(side,"解像度",new[]{"960 x 540","1280 x 720","1920 x 1080","2560 x 1440"},2);
+            _contextTips.Attach(side,_outputResolution,"Spout出力を停止してから解像度を変更できます。");
             _outputResolution.RegisterValueChangedCallback(_=>{
                 if(!_sender.enabled)_camera.SetOutputResolution(OutputWidths[_outputResolution.index],OutputHeights[_outputResolution.index]);
             });
-            var outputRate=Choice(side,"Render FPS",new[]{"30","60","120"},1);
+            var outputRate=Choice(side,"FPS",new[]{"30","60","120"},1);
             outputRate.RegisterValueChangedCallback(_=>Application.targetFrameRate=new[]{30,60,120}[outputRate.index]);
-            side.Add(LeftLabel("Camera"));
-            AddSlider(side, "Yaw", -180, 180, 180, v => _camera.Yaw = v);
-            AddSlider(side, "Pitch", -45, 45, 0, v => _camera.Pitch = v);
-            AddSlider(side, "Distance", .6f, 6, 3.35f, v => _camera.Distance = v);
-            AddSlider(side, "Height", .2f, 2.2f, .92f, v => _camera.Height = v);
-            side.Add(LeftLabel("Background"));
-            _transparent = new Toggle("Transparent") { value = true }; side.Add(_transparent);
+            CameraControls(scene);
+            side=Section(scene,"背景");
+            _transparent = new Toggle("透過") { value = true }; side.Add(_transparent);
+            _contextTips.Attach(side,_transparent,"Spoutの背景を透過にします。");
             _transparent.RegisterValueChangedCallback(evt => _camera.SetBackground(evt.newValue, _background));
             var colors = new VisualElement(); colors.AddToClassList("row"); side.Add(colors);
-            AddColor(colors, "Slate", new Color(.12f, .15f, .18f));
-            AddColor(colors, "Green", new Color(0, .7f, 0));
-            AddColor(colors, "White", Color.white);
-            side.Add(LeftLabel("Tracking"));
+            AddColor(colors, "暗色", new Color(.12f, .15f, .18f));
+            AddColor(colors, "緑", new Color(0, .7f, 0));
+            AddColor(colors, "白", Color.white);
+            side=Section(tracking,"物理カメラ");
 
             _capture = new CameraSession();
-            _cameraResolution=Choice(side,"Input size",new[]{"320 x 240","640 x 480","1280 x 720","1920 x 1080"},1);
-            _cameraRate=Choice(side,"Input FPS",new[]{"15","30","60"},1);
-            _deviceChoice = new DropdownField("Webcam", new System.Collections.Generic.List<string>{"Detecting cameras..."}, 0);
+            _cameraResolution=Choice(side,"取得解像度",new[]{"320 x 240","640 x 480","1280 x 720","1920 x 1080"},1);
+            _cameraRate=Choice(side,"取得FPS",new[]{"15","30","60"},1);
+            _deviceChoice = new DropdownField("デバイス", new System.Collections.Generic.List<string>{"検出中"}, 0);
             side.Add(_deviceChoice);
-            var refresh = new Button(RefreshCameras) { text = "Refresh cameras" }; side.Add(refresh);
-            _captureToggle = new Toggle("Enable local webcam input") { name = "camera-input-toggle" }; side.Add(_captureToggle);
-            _cameraStatus = new Label("Camera off") { name = "camera-input-status" }; side.Add(_cameraStatus);
+            var refresh = IconButton("ic_system_rotate-counterclockwise_01","カメラ一覧を更新",RefreshCameras,"更新"); side.Add(refresh);
+            _captureToggle = new Toggle("カメラ入力") { name = "camera-input-toggle" }; side.Add(_captureToggle);
+            _cameraStatus = new Label("OFF") { name = "camera-input-status" }; side.Add(_cameraStatus);
             _captureToggle.RegisterValueChangedCallback(evt => {
-                if (!evt.newValue) { _capture.Stop(); _cameraStatus.text = "Camera off"; _trackingToggle.value = false; _cameraDebugToggle.value=false; RefreshCameras(); }
+                if (!evt.newValue) { _capture.Stop(); _crop.ClearCache(); _cameraStatus.text = "OFF"; _trackingToggle.value = false; _cameraDebugToggle.value=false; RefreshCameras(); }
                 else
                 {
                     try
@@ -126,81 +427,94 @@ namespace Vurst
                         }
                         if (_devices == null || _deviceChoice.index < 0 || _deviceChoice.index >= _devices.Count ||
                             !_capture.TryStart(_devices[_deviceChoice.index].Id))
-                        { _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "Select an available camera."; }
-                        else { _cameraStatus.text = "Waiting for local frames…"; _captureStarted=Time.realtimeSinceStartupAsDouble; }
+                        { _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "カメラを選択"; }
+                        else { _cameraStatus.text = "取得待ち"; _captureStarted=Time.realtimeSinceStartupAsDouble; }
                     }
-                    catch (System.Exception e) { _capture.Stop(); _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "Camera start failed: " + e.Message; }
+                    catch (System.Exception e) { _capture.Stop(); _captureToggle.SetValueWithoutNotify(false); _cameraStatus.text = "起動失敗"; _cameraStatus.tooltip=e.Message; }
                 }
                 _deviceChoice.SetEnabled(!_capture.Active); refresh.SetEnabled(!_capture.Active);
                 _cameraResolution.SetEnabled(!_capture.Active);_cameraRate.SetEnabled(!_capture.Active);
             });
             _cameraDebug=new CameraDebugPreview();
-            _cameraDebugToggle=new Toggle("Show input preview (local only)") { name="camera-debug-toggle" };
-            side.Add(_cameraDebugToggle);
+            _cameraDebugToggle=new Toggle("カメラプレビュー") { name="camera-debug-toggle" };
+            side.Add(_cameraDebugToggle);_contextTips.Attach(side,_cameraDebugToggle,"入力画像のみローカル表示します。OBS出力には含まれません。");
+            CropControls(tracking);
+            side=Section(tracking,"推論");
             _models=System.IO.Path.Combine(Application.streamingAssetsPath,"Models");
-            _sensingResolution=Choice(side,"Tracking size",new[]{"320 max","480 max","640 max","1280 max","Native"},2);
-            var sensingRate=Choice(side,"Tracking FPS",new[]{"10","15","30","60"},2);
+            _sensingResolution=Choice(side,"推論解像度",new[]{"320 max","480 max","640 max","1280 max","Native"},2);
+            _contextTips.Attach(side,_sensingResolution,"推論画像の長辺の上限。小さくすると負荷は下がります。");
+            var sensingRate=Choice(side,"推論FPS",new[]{"10","15","30","60"},2);
             sensingRate.RegisterValueChangedCallback(_=>{_sensingRate=SensingRates[sensingRate.index];_nextSensingSubmit=0;});
             _sensing=new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge));
-            _trackingToggle=new Toggle("Enable face / hand tracking") { name="tracking-toggle" }; side.Add(_trackingToggle);
-            _trackingStatus=new Label(SensingProvider.IsAvailable(_models)?"Tracking off":"Optional Sensing package / models not installed") { name="tracking-status" };side.Add(_trackingStatus);
+            _trackingToggle=new Toggle("トラッキング") { name="tracking-toggle" }; side.Add(_trackingToggle);
+            _trackingStatus=new Label(SensingProvider.IsAvailable(_models)?"OFF":"モデル未導入") { name="tracking-status" };side.Add(_trackingStatus);
+            _contextTips.Attach(side,_trackingToggle,"カメラをONにしてから有効にします。");
             _trackingToggle.RegisterValueChangedCallback(evt=>{
-                if(!evt.newValue){_sensing.Stop();_trackingStatus.text="Tracking off";_sensingResolution.SetEnabled(true);return;}
+                if(!evt.newValue){_sensing.Stop();_trackingStatus.text="OFF";_sensingResolution.SetEnabled(true);return;}
                 _sensingEdge=SensingEdges[_sensingResolution.index];
                 if(!_capture.Active||!SensingProvider.IsAvailable(_models)||!_sensing.TryStart()){
                     _trackingToggle.SetValueWithoutNotify(false);
-                    _trackingStatus.text=!SensingProvider.IsAvailable(_models)?"Install optional Sensing package and models first.":!_capture.Active?"Enable webcam input first.":"Tracking is still stopping.";
+                    _trackingStatus.text=!SensingProvider.IsAvailable(_models)?"モデル未導入":!_capture.Active?"カメラをONにしてください":"停止中";
                     return;
                 }
                 _nextSensingSubmit=0;_lastResultIndex=0;_sensingResolution.SetEnabled(false);
                 _trackingStatus.text=_sensing.Status;
             });
-            _performance=new Label("Render / capture / inference FPS");_performance.style.whiteSpace=WhiteSpace.Normal;side.Add(_performance);
-            var mic = new Toggle("Microphone lip sync"); side.Add(mic);
+            var channels=Section(tracking,"部位・平滑化");
+            _headChannel=new Toggle("頭部"){value=true};_gazeChannel=new Toggle("視線"){value=true};_blinkChannel=new Toggle("瞬き・顎"){value=true};_handChannel=new Toggle("手指"){value=true};
+            foreach(var c in new[]{_headChannel,_gazeChannel,_blinkChannel,_handChannel})channels.Add(c);
+            AddSlider(channels,"応答速度",5,50,25,v=>_smoothing=v,"高くすると動きが速く追従し、低くすると滑らかになります。");
+            CalibrationControls(calibration);
+            side=Section(tracking,"計測");
+            _performance=new Label("計測待ち");_performance.style.whiteSpace=WhiteSpace.Normal;side.Add(_performance);
+            side=Section(audio,"マイク");
+            var mic = new Toggle("リップシンク"); side.Add(mic);
             mic.RegisterValueChangedCallback(evt => {
                 if (!evt.newValue) _mic.StopCapture();
-                else if (!_mic.StartCapture()) { mic.SetValueWithoutNotify(false); SetStatus("No microphone available."); }
+                else if (!_mic.StartCapture()) { mic.SetValueWithoutNotify(false); SetStatus("マイクがありません"); }
             });
-            AddSlider(side, "Lip gain", 1, 40, 12, v => _mic.Gain = v);
-            _meter = new Label("Mouth 0%"); side.Add(_meter);
-            side.Add(LeftLabel("OBS / Spout"));
-            var output = new Toggle("Enable Spout output"); side.Add(output);
+            AddSlider(side, "感度", 1, 40, 12, v => _mic.Gain = v,"マイク音量に対する口の開き具合です。");
+            _meter = new Label("口 0%"); side.Add(_meter);
+            side=Section(outputPage,"Spout");
+            var output = new Toggle("Spout出力"); side.Add(output);
+            _contextTips.Attach(side,output,"ONにして、OBSのSpoutソースでVURSTを選択します。");
             output.RegisterValueChangedCallback(evt => {
                 if (evt.newValue && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D11 &&
                     SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D12)
                 {
-                    output.SetValueWithoutNotify(false); SetStatus("Spout requires Direct3D on Windows."); return;
+                    output.SetValueWithoutNotify(false); SetStatus("SpoutにはDirect3Dが必要"); return;
                 }
                 _sender.enabled = evt.newValue;
                 _outputResolution.SetEnabled(!evt.newValue);
-                SetStatus(evt.newValue ? "Spout sender enabled: VURST (receiver not verified)" : "Spout disabled.");
+                SetStatus(evt.newValue ? "Spout ON" : "Spout OFF");
             });
-            var preview = new VisualElement(); preview.AddToClassList("preview"); body.Add(preview);
-            var image = new Image { image = _output, scaleMode = ScaleMode.ScaleToFit }; image.AddToClassList("frame"); preview.Add(image);
+            var diagnosticRow=new VisualElement();_diagnosticRow=diagnosticRow;diagnosticRow.AddToClassList("diagnostic-row");preview.Add(diagnosticRow);
             _cameraDebugPanel=new VisualElement();_cameraDebugPanel.AddToClassList("camera-debug-panel");
             _cameraDebugPanel.style.display=DisplayStyle.None;
-            _cameraDebugPanel.Add(new Label("Camera input / local diagnostic only"));
+            _cameraDebugPanel.Add(LeftLabel("カメラプレビュー"));
             _cameraDebugImage=new Image{scaleMode=ScaleMode.ScaleToFit};_cameraDebugImage.AddToClassList("camera-debug-image");
-            _cameraDebugPanel.Add(_cameraDebugImage);
-            _cameraDebugStatus=new Label("Waiting for camera input");_cameraDebugPanel.Add(_cameraDebugStatus);
-            preview.Add(_cameraDebugPanel);
+            _cameraPreviewSurface=new VisualElement();_cameraPreviewSurface.AddToClassList("camera-preview-surface");_cameraDebugPanel.Add(_cameraPreviewSurface);
+            _cameraDebugImage.pickingMode=PickingMode.Ignore;_cameraPreviewSurface.Add(_cameraDebugImage);BindCropOverlay();
+            _cameraDebugStatus=new Label("入力待ち");_cameraDebugPanel.Add(_cameraDebugStatus);
+            diagnosticRow.Add(_cameraDebugPanel);
+
             _cameraDebugToggle.RegisterValueChangedCallback(evt=>{
-                _cameraDebugPanel.style.display=evt.newValue?DisplayStyle.Flex:DisplayStyle.None;
-                if(!evt.newValue){_cameraDebugImage.image=null;_cameraDebug.Clear();}
+                SyncDiagnostics();
+                if(!evt.newValue){if(_cropEditing)SetCropEditing(false);_cameraDebugImage.image=null;_cameraDebug.Clear();} else RefreshCameraPreview(true);
             });
-            _status = new Label("Choose a local VRM file. Webcam, tracking, microphone and Spout are off.") { name = "status" };
+            _status = new Label("VRM未読込") { name = "status" };
             root.Add(_status);
-            RefreshCameras();
+            SelectTab(0);RefreshCameras();
         }
         DropdownField Choice(VisualElement parent,string label,string[] values,int index)
         {
             var field=new DropdownField(label,new System.Collections.Generic.List<string>(values),index);
             parent.Add(field);return field;
         }
-        void AddSlider(VisualElement parent,string name,float min,float max,float val,System.Action<float> set)
+        void AddSlider(VisualElement parent,string name,float min,float max,float val,System.Action<float> set,string tip=null)
         {
             var s = new Slider(name,min,max) { value = val, showInputField = true };
-            s.RegisterValueChangedCallback(e => set(e.newValue)); parent.Add(s);
+            s.RegisterValueChangedCallback(e => set(e.newValue)); parent.Add(s);if(tip!=null)_contextTips.Attach(parent,s,tip);
         }
         void AddColor(VisualElement parent,string text,Color c)
         {
@@ -208,12 +522,12 @@ namespace Vurst
         }
         async void Load()
         {
-            _load.SetEnabled(false); SetStatus("Loading avatar…");
-            try { await _avatar.LoadAsync(_path.value); SetStatus("VRM loaded."); }
-            catch (System.Exception e) { SetStatus("Load failed: " + e.Message); }
+            _load.SetEnabled(false); SetStatus("読込中");
+            try { await _avatar.LoadAsync(_path.value); SetStatus("読込完了"); }
+            catch (System.Exception e) { SetStatus("VRM読込失敗");_status.tooltip=e.Message; }
             finally { _load.SetEnabled(true); }
         }
-        void SetStatus(string value) { if (_status != null) _status.text = value; }
+        void SetStatus(string value) { if (_status != null){_status.text=value;_status.tooltip=value;} }
         void RefreshCameras()=>RefreshCameras(true);
         void RefreshCameras(bool force)
         {
@@ -228,19 +542,21 @@ namespace Vurst
                 if(!force&&CameraDeviceSelection.SameList(_devices,next))return;
                 _devices=next;
                 _deviceChoice.choices=next.Count==0
-                    ? new System.Collections.Generic.List<string>{"No camera available"}
+                    ? new System.Collections.Generic.List<string>{"カメラなし"}
                     : next.Select(x=>x.DisplayName).ToList();
                 int index=CameraDeviceSelection.PreferredIndex(next,selected);
                 _deviceChoice.index=index<0?0:index;
                 _captureToggle.SetEnabled(next.Count>0);
-                _cameraStatus.text=next.Count==0?"No camera available.":"Choose a camera and explicitly enable input.";
+                _cameraStatus.text=next.Count==0?"カメラなし":"OFF";
             }
-            catch(System.Exception e){_cameraStatus.text="Camera enumeration failed: "+e.Message;}
+            catch(System.Exception e){_cameraStatus.text="検出失敗";_cameraStatus.tooltip=e.Message;}
         }
         void OnDisable()
         {
             if(_cameraDebugImage!=null)_cameraDebugImage.image=null;
             _cameraDebug?.Dispose();_cameraDebug=null;
+            _crop.ClearCache();_physicalViewport?.Dispose();_physicalViewport=null;
+            _contextTips?.Dispose();_contextTips=null;
             _sensing?.Dispose();
             _sensing=null;
             if(_trackingWasActive&&_avatar&&_mic){_avatar.ApplyFace(default,_mic.Active);_avatar.ApplyHands(null);}
@@ -248,6 +564,7 @@ namespace Vurst
             _capture?.Dispose();
             _capture = null;
         }
+        void LateUpdate()=>_physicalViewport?.Tick();
         void Update()
         {
             double now=Time.realtimeSinceStartupAsDouble;
@@ -264,25 +581,22 @@ namespace Vurst
                     if(frame!=null&&frame.Sequence!=prev)
                     {
                         _capturedFrames++;_captureCost+=tick.Elapsed.TotalMilliseconds;_lastCaptured=frame.Sequence;
-                        if(_cameraDebugToggle.value)
-                        {
-                            _cameraDebug.UpdateFrame(frame);_cameraDebugImage.image=_cameraDebug.Texture;
-                        }
+                        RefreshCameraPreview();
                     }
                     if(frame!=null)
                     {
                         double age=now-frame.TimestampSeconds;
-                        if(age>1){_cameraStatus.text=$"No fresh frame ({age:F1}s). Check device.";_cameraDebugImage.image=null;_cameraDebug.Clear();}
+                        if(age>1){_cameraStatus.text=$"入力停止 · {age:F1}s";_cameraDebugImage.image=null;_cameraDebug.Clear();}
                         else if(now-_metricStart>=.5)
                         {
-                            _cameraStatus.text=$"Local {frame.Width} x {frame.Height} / frame {frame.Sequence}";
+                            _cameraStatus.text=$"{frame.Width} × {frame.Height}";
                         }
                         if(_cameraDebugToggle.value&&now-_metricStart>=.5)
-                            _cameraDebugStatus.text=age>1?"No fresh frame.":$"{frame.Width} x {frame.Height} / rotation {frame.RotationDegrees} / flipped {frame.VerticallyMirrored} / #{frame.Sequence}";
+                            _cameraDebugStatus.text=age>1?"入力停止":$"{frame.Width} × {frame.Height} · {frame.RotationDegrees}°";
                     }
-                    else if(now-_captureStarted>2)_cameraStatus.text="No frames yet. Check device and other camera apps.";
+                    else if(now-_captureStarted>2)_cameraStatus.text="入力待ち";
                 }
-                catch(System.Exception e){_captureToggle.value=false;_cameraStatus.text="Camera frame failed: "+e.Message;}
+                catch(System.Exception e){_captureToggle.value=false;_cameraStatus.text="取得失敗";_cameraStatus.tooltip=e.Message;}
             }
             bool trackingActive=_sensing!=null&&_sensing.Active;
             if(_sensing!=null&&_trackingToggle.value)
@@ -294,18 +608,19 @@ namespace Vurst
                 else if(now>=_nextSensingSubmit)
                 {
                     _nextSensingSubmit=now+1.0/_sensingRate;
-                    _sensing.Submit(_capture.LatestFrame);
+                    _sensing.Submit(_crop.Apply(_capture.LatestFrame));
                 }
             }
             var sample=_sensing?.Latest;
             if(trackingActive||_trackingWasActive)
             {
-                if(!trackingActive||sample==null||now-sample.Frame.TimestampSeconds>.75)sample=null;
+                if(!trackingActive||sample==null||now-sample.Frame.TimestampSeconds>.75||sample.Frame.TimestampSeconds<_cropChangedAt)sample=null;
                 var target=FacePose.From(sample,_calibration);
-                float t=sample==null?1:1-Mathf.Exp(-25*Time.unscaledDeltaTime);
+                target=target.WithChannels(_headChannel.value,_gazeChannel.value,_blinkChannel.value);
+                float t=sample==null?1:1-Mathf.Exp(-_smoothing*Time.unscaledDeltaTime);
                 _smoothedFace=FacePose.Blend(_smoothedFace,target,t);
                 _avatar.ApplyFace(_smoothedFace,_mic.Active);
-                _avatar.ApplyHands(sample,Time.unscaledDeltaTime);
+                _avatar.ApplyHands(_handChannel.value?sample:null,Time.unscaledDeltaTime);
             }
             _trackingWasActive=trackingActive;
             double interval=now-_metricStart;
@@ -315,14 +630,18 @@ namespace Vurst
                 long index=latest?.ResultIndex??0;
                 long count=System.Math.Max(0,index-_lastResultIndex);
                 double captureMs=_capturedFrames>0?_captureCost/_capturedFrames:0;
-                string detail=latest==null?"":$" | {latest.InferenceMilliseconds:F1}ms inference / {System.Math.Max(0,(now-latest.Frame.TimestampSeconds)*1000):F0}ms age";
-                _performance.text=$"Render {_renderFrames/interval:F0} | Capture {_capturedFrames/interval:F0} | Tracking {count/interval:F0} FPS\nCapture {captureMs:F1}ms"+detail;
+                string detail=latest==null?"":$" · {latest.InferenceMilliseconds:F1}ms";
+                _performance.text=$"描画 {_renderFrames/interval:F0} FPS\n取得 {_capturedFrames/interval:F0} FPS · {captureMs:F1}ms\n推論 {count/interval:F0} FPS"+detail;
+                _renderMetric.text=$"{_renderFrames/interval:F0} FPS";
+                _cameraBadge.text=_capture.Active?"カメラ ON":"カメラ OFF";
+                _micBadge.text=_mic.Active?"マイク ON":"マイク OFF";
+                _spoutBadge.text=_sender.enabled?"Spout ON":"Spout OFF";
                 if(trackingActive)_trackingStatus.text=_sensing.Status;
                 _metricStart=now;_renderFrames=0;_capturedFrames=0;_captureCost=0;_lastResultIndex=index;
             }
             if (_mic.Active || (_micWasActive&&!trackingActive)) _avatar.SetMouth(_mic.Weight);
             _micWasActive = _mic.Active;
-            if (_meter != null) _meter.text = $"Mouth {Mathf.RoundToInt(_mic.Weight * 100)}%";
+            if (_meter != null) _meter.text = $"口 {Mathf.RoundToInt(_mic.Weight * 100)}%";
         }
     }
 }

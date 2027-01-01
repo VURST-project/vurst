@@ -8,3 +8,5 @@ The MIT license applies to original VURST source and documentation. The Unity ed
 Consult the exact pinned packages in Packages/manifest.json and packages-lock.json. Personal VRM avatars and model files are not distributed.
 - Optional MediaPipeUnityPlugin 0.16.3: https://github.com/homuler/MediaPipeUnityPlugin
 - Official Face and Hand Landmarker models: https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker and https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker; downloaded locally and not included in source.
+- LINE Seed JP (Regular, Bold): LY Corporation, SIL Open Font License 1.1. See Assets/VURST/Resources/VurstUI/LINESeedJP-OFL.txt and https://seed.line.me/index_jp.html.
+- FreeGameUI icons and frames: CC0 1.0 Universal, https://freegameui.net/license/. See Assets/VURST/Resources/VurstUI/FreeGameUI-LICENSE.txt.

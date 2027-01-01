@@ -13,6 +13,20 @@ namespace Vurst
         public float Distance { get; set; } = 3.35f;
         public float Height { get; set; } = .92f;
         public UnityEngine.Camera Camera => _camera;
+        public float Roll { get; set; }
+        public float Fov { get; set; }=32;
+        public bool Orthographic {get;set;}
+        public float FocusX {get;set;}
+        public float FocusZ {get;set;}
+        public Vector3 Focus => new Vector3(FocusX,Height,FocusZ);
+        public Quaternion Rotation => Quaternion.Euler(Pitch,Yaw,Roll);
+        public Vector3 Position => Focus+Rotation*Vector3.back*Distance;
+        public void ResetPose(){Yaw=180;Pitch=0;Roll=0;Distance=3.35f;Height=.92f;FocusX=0;FocusZ=0;Fov=32;Orthographic=false;}
+        public void SetPosition(Vector3 value){if(!float.IsFinite(value.x)||!float.IsFinite(value.y)||!float.IsFinite(value.z))return;var focus=value-Rotation*Vector3.back*Distance;FocusX=focus.x;Height=focus.y;FocusZ=focus.z;}
+        public void Orbit(Vector2 delta){Yaw=Mathf.Repeat(Yaw+delta.x*.35f+180,360)-180;Pitch=Mathf.Clamp(Pitch-delta.y*.35f,-89,89);}
+        public void Pan(Vector2 delta){var d=Rotation*new Vector3(-delta.x,delta.y,0)*Distance*.0018f;FocusX+=d.x;FocusZ+=d.z;Height+=d.y;}
+        public void Zoom(float value){Distance=Mathf.Clamp(Distance*Mathf.Exp(value),.45f,12f);}
+
         public void SetOutputResolution(int width,int height)
         {
             var target=_camera.targetTexture;
@@ -35,9 +49,9 @@ namespace Vurst
         }
         void LateUpdate()
         {
-            var focus = Vector3.up * Height;
-            var rotation = Quaternion.Euler(Pitch, Yaw, 0f);
-            _camera.transform.SetPositionAndRotation(focus + rotation * Vector3.back * Distance, rotation);
+            _camera.fieldOfView=Fov;_camera.orthographic=Orthographic;
+            if(Orthographic)_camera.orthographicSize=Distance*Mathf.Tan(Fov*.5f*Mathf.Deg2Rad);
+            _camera.transform.SetPositionAndRotation(Position,Rotation);
             if (RenderPipeline.SupportsRenderRequest(_camera, _request))
                 RenderPipeline.SubmitRenderRequest(_camera, _request);
         }

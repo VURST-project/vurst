@@ -27,6 +27,52 @@ namespace Vurst
                 !sender.keepAlpha || sender.sourceTexture != rig.Camera.targetTexture ||
                 ui.rootVisualElement.Q<Button>() == null)
             { Fail("Invalid initial wiring or capture not disabled."); yield break; }
+            var studio=FindFirstObjectByType<StudioUI>();
+            var root=ui.rootVisualElement;
+            var font=Resources.Load<Font>("VurstUI/LINESeedJP-Regular");
+            if(!font||!font.HasCharacter('校')||!Resources.Load<Texture2D>("VurstUI/ic_system_move_01") ||
+                root.Q<VisualElement>("context-help-popup")?.style.display.value!=DisplayStyle.None || root.Query<Button>("context-help").ToList().Count<8)
+            {Fail("Studio UI font, icons or Tips defaults failed.");yield break;}
+            for(int tab=0;tab<6;tab++)
+            {
+                studio.SelectTab(tab);
+                for(int j=0;j<6;j++)
+                {
+                    var page=root.Q<VisualElement>("studio-page-"+j);
+                    if(page==null||page.style.display.value!=(tab==j?DisplayStyle.Flex:DisplayStyle.None))
+                    {Fail("Studio tab visibility failed.");yield break;}
+                }
+                yield return null;
+            }
+            studio.SelectTab(3);yield return null;
+            var physical=root.Q<VisualElement>("physical-camera-viewport");
+            if(physical==null||physical.style.display.value!=DisplayStyle.Flex||!studio.CalibrationPreviewTexture||
+                studio.CalibrationPreviewTexture==rig.Camera.targetTexture||sender.sourceTexture!=rig.Camera.targetTexture)
+            {Fail("Physical camera authoring view is not isolated from output.");yield break;}
+            studio.SelectTab(2);yield return null;
+            var cropWidth=root.Q<FloatField>("crop-field-2");
+            if(cropWidth==null){Fail("Crop control missing.");yield break;}
+            cropWidth.value=50;
+            if(Math.Abs(studio.CropBounds.width-.5f)>.01f)
+            {Fail("Crop control not connected.");yield break;}
+            cropWidth.value=100;
+            if(studio.CropBounds!=new Rect(0,0,1,1))
+            {Fail("Crop full-frame reset failed.");yield break;}
+            var contextButton=root.Query<Button>("context-help").ToList()[0];
+            studio.ContextHelp.Show(contextButton,"Test Tip",true);
+            if(!studio.ContextHelp.Visible){Fail("Context help did not open.");yield break;}
+            studio.SelectTab(0);
+            if(studio.ContextHelp.Visible||physical.style.display.value!=DisplayStyle.None)
+            {Fail("Context help or physical authoring view remained visible.");yield break;}
+            Debug.Log("VURST_CALIBRATION_VIEW_PASS: independent target, crop fields, contextual help");
+            var startPosition=rig.Position;
+            rig.Orbit(new Vector2(80,20));rig.Pan(new Vector2(20,10));rig.Zoom(-.1f);
+            if(Vector3.Distance(rig.Position,startPosition)<.2f||rig.Distance>=3.35f)
+            {Fail("Virtual camera gizmo transformation failed.");yield break;}
+            rig.ResetPose();
+            if(Vector3.Distance(rig.Position,startPosition)>.001f||Quaternion.Angle(default(FacePose).Rotation,Quaternion.identity)>.01f)
+            {Fail("Virtual camera or default face reset failed.");yield break;}
+            Debug.Log("VURST_STUDIO_UI_PASS: LINE Seed JP, icons, six tabs, contextual help, virtual camera controls");
             var cameraToggle = ui.rootVisualElement.Q<Toggle>("camera-input-toggle");
             if (cameraToggle == null || cameraToggle.value ||
                 FindFirstObjectByType<StudioUI>().LatestCameraFrame != null)
@@ -37,6 +83,7 @@ namespace Vurst
                CameraDeviceSelection.PreferredIndex(reordered,"a")!=1||CameraDeviceSelection.PreferredIndex(new CameraDevice[0],"a")!=-1)
             {Fail("Camera device refresh selection failed.");yield break;}
             if(!VrmFilePicker.ValidateLayout()){Fail("Native file picker layout is invalid.");yield break;}
+            if(!CameraInputCropValidation.ValidateSynthetic()){Fail("Camera crop orientation or cache failed.");yield break;}
             var debugToggle=ui.rootVisualElement.Q<Toggle>("camera-debug-toggle");
             if(debugToggle==null||debugToggle.value){Fail("Camera debug must be off by default.");yield break;}
             var marker=new byte[24];

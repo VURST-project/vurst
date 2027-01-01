@@ -31,6 +31,8 @@ namespace Vurst
             bool gaze=calibration.TryGaze(sample.Frame,out var angles);
             return new FacePose(Read("jawOpen"),Read("eyeBlinkLeft"),Read("eyeBlinkRight"),rotation,angles,gaze,roll);
         }
+        public FacePose WithChannels(bool head,bool gaze,bool blinkJaw)=>new FacePose(blinkJaw?Jaw:0,blinkJaw?BlinkLeft:0,blinkJaw?BlinkRight:0,
+            head?Rotation:Quaternion.identity,gaze?GazeDegrees:Vector2.zero,gaze&&HasGaze,head?Roll:0);
         public static FacePose Blend(FacePose a,FacePose b,float t)=>new FacePose(Mathf.Lerp(a.Jaw,b.Jaw,t),
             Mathf.Lerp(a.BlinkLeft,b.BlinkLeft,t),Mathf.Lerp(a.BlinkRight,b.BlinkRight,t),Quaternion.Slerp(a.Rotation,b.Rotation,t),
             Vector2.Lerp(a.GazeDegrees,b.GazeDegrees,t),b.HasGaze,Mathf.Lerp(a.Roll,b.Roll,t));

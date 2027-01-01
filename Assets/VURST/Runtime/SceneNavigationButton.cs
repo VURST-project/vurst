@@ -7,6 +7,23 @@ namespace Vurst
     // Explicit, compact Scene-view commands with distinct hand and framing silhouettes.
     internal static class SceneNavigationButton
     {
+        internal static VisualElement Toolbar(VisualElement viewport)
+        {
+            var bar=new VisualElement{name="scene-tool-bar"};bar.AddToClassList("gizmo-tools");
+            void Fit(){float width=viewport.contentRect.width;if(float.IsFinite(width)&&width>0)bar.style.maxWidth=Mathf.Max(80,width-116);}
+            viewport.RegisterCallback<GeometryChangedEvent>(_=>Fit());
+            Fit();return bar;
+        }
+        internal static void Separator(VisualElement bar)
+        {
+            var divider=new VisualElement{pickingMode=PickingMode.Ignore};
+            divider.AddToClassList("gizmo-divider");bar.Add(divider);
+        }
+        internal static void Style(Button button,string label=null)
+        {
+            button.AddToClassList("scene-nav-command");
+            if(!string.IsNullOrEmpty(label))button.Add(new Label(label){pickingMode=PickingMode.Ignore});
+        }
         internal static Button Create(bool frame,string label,Action action)
         {
             var b=new Button(action){tooltip=label};

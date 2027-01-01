@@ -19,12 +19,15 @@
 .preview { flex-grow: 1; min-width: 0; min-height: 0; background-color: #111316; padding: 8px; }
 .viewport { flex-grow: 1; min-height: 0; background-color: #15171b; border-width: 1px; border-color: #333944; }
 .frame { flex-grow: 1; min-height: 0; }
-.local-tag { position: absolute; left: 10px; top: 10px; font-size: 12px; color: #b8bcc4; background-color: #20242a; padding: 4px 7px; }
-.gizmo-tools { position: absolute; left: 10px; bottom: 10px; flex-direction: row; background-color: #20242a; padding: 2px; border-width: 1px; border-color: #333944; }
-.gizmo-tools .icon-button { width: 30px; height: 29px; margin: 1px; padding: 3px; }
-.gizmo-tools .ui-icon { margin-right: 0; }
+.local-tag { position: absolute; left: 10px; bottom: 10px; font-size: 11px; color: #b8bcc4; background-color: rgba(22,25,30,0.88); padding: 3px 6px; border-radius: 3px; }
+.gizmo-tools { position: absolute; left: 10px; top: 10px; flex-direction: row; flex-wrap: wrap; align-items: center; background-color: rgba(26,29,34,0.94); padding: 3px; border-width: 1px; border-color: #424750; border-radius: 6px; }
+.gizmo-tools .icon-button { height: 28px; margin: 1px; padding: 3px 6px; }
+.gizmo-tools .ui-icon { margin-right: 3px; }
+.gizmo-divider { width: 1px; align-self: stretch; min-height: 20px; margin: 3px 4px; background-color: #454a54; }
 .icon-button.selected { border-color: #3b82f6; background-color: #1e293b; }
-.orientation-gizmo { position: absolute; right: 10px; top: 10px; width: 61px; height: 61px; background-color: #20242a; border-width: 1px; border-color: #333944; }
+.orientation-gizmo { position: absolute; right: 10px; top: 10px; width: 96px; height: 112px; background-color: rgba(26,29,34,0.94); border-width: 1px; border-color: #424750; border-radius: 6px; }
+.gizmo-projection { position: absolute; bottom: 3px; left: 4px; right: 4px; height: 20px; font-size: 10px; padding: 0; margin: 0; border-width: 1px; border-color: #404651; border-radius: 3px; background-color: #242830; color: #d8dce3; }
+.gizmo-projection:hover { background-color: #394454; color: #ffffff; }
 #status { height: 24px; padding-left: 10px; padding-right: 10px; padding-top: 3px; background-color: #1b1e23; border-top-width: 1px; border-top-color: #333944; font-size: 12px; color: #b8bcc4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diagnostic-row { flex-direction: row; flex-shrink: 0; }
 .camera-debug-panel, .placement-diagram { flex-grow: 1; flex-basis: 0; height: 190px; margin-top: 8px; padding: 8px; background-color: #20242a; border-width: 1px; border-color: #333944; }
@@ -90,6 +93,7 @@ Label { color: #f2f0eb; }
 .diagnostic-row.calibration-comparison .camera-preview-surface, .diagnostic-row.calibration-comparison .camera-debug-image { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-height: 0; min-width: 0; }
 #calibration-comparison-panel { margin-left: 8px; }
 /* Scene tools are commands, not hidden shortcuts. */
-.scene-nav-command { flex-direction: row; flex-grow: 0; flex-shrink: 0; align-items: center; justify-content: center; height: 29px; padding: 3px 6px; margin: 1px; }
+.gizmo-tools .scene-nav-command { flex-direction: row; flex-grow: 0; flex-shrink: 0; align-items: center; justify-content: center; width: auto; height: 28px; padding: 3px 6px; margin: 1px; border-radius: 4px; border-width: 1px; border-color: rgba(0,0,0,0); background-color: rgba(0,0,0,0); font-size: 12px; }
+.gizmo-tools .scene-nav-command:hover { background-color: #343b46; }
 .scene-nav-command > Label { font-size: 12px; white-space: nowrap; }
-.scene-nav-command.selected { border-color: #3b82f6; background-color: #1e293b; }
+.gizmo-tools .scene-nav-command.selected { border-color: #5685b9; background-color: #263b53; }

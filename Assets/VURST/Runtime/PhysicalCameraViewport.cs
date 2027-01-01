@@ -112,26 +112,25 @@ namespace Vurst
             _overlay.generateVisualContent+=DrawOverlay;
             Element.Add(_overlay);
 
-            var tools=new VisualElement();
-            tools.AddToClassList("row");
-            tools.style.position=Position.Absolute;tools.style.left=10;tools.style.top=8;
+            var tools=SceneNavigationButton.Toolbar(Element);
+            // Keep the physical-camera transform tools distinct from navigation commands.
             for(int i=0;i<3;i++)
             {
                 int index=i;
                 var button=i==2?SceneNavigationButton.Create(false,"手のひら Q",()=>SetMode(index)):
                     new Button(()=>SetMode(index)){text=i==0?"移動 W":"回転 E",tooltip=i==0?"軸をドラッグして移動":"リングをドラッグして回転"};
                 button.name=i==2?"calibration-hand":i==0?"calibration-move":"calibration-rotate";
-                button.AddToClassList("physical-gizmo-mode");
-                _modeButtons[i]=button;tools.Add(button);
+                button.AddToClassList("physical-gizmo-mode");SceneNavigationButton.Style(button);
+                _modeButtons[i]=button;
             }
+            tools.Add(_modeButtons[2]);tools.Add(_modeButtons[0]);tools.Add(_modeButtons[1]);
+            SceneNavigationButton.Separator(tools);
             var frame=SceneNavigationButton.Create(true,"フォーカス F",FramePlacement);frame.name="calibration-frame";tools.Add(frame);
-            tools.Add(new Button(ResetView){text="リセット"});
+            var reset=new Button(ResetView){text="リセット"};reset.name="calibration-reset";SceneNavigationButton.Style(reset);tools.Add(reset);
             Element.Add(tools);
             var hint=new Label("物理カメラ   /   ローカル");
             hint.pickingMode=PickingMode.Ignore;
-            hint.style.position=Position.Absolute;hint.style.left=12;hint.style.bottom=9;
-            hint.style.color=new Color(.65f,.73f,.84f);
-            hint.style.fontSize=12;
+            hint.AddToClassList("local-tag");
             Element.Add(hint);
             _orientation=new SceneOrientationGizmo(()=>_viewCamera.transform.rotation,
                 angles=>{_viewPitch=angles.x;_viewYaw=angles.y;Refresh();},
@@ -148,7 +147,7 @@ namespace Vurst
             for(int i=0;i<_modeButtons.Length;i++)
             {
                 _modeButtons[i].EnableInClassList("selected",i==mode);
-                _modeButtons[i].style.backgroundColor=i==mode?new Color(.15f,.31f,.49f):new Color(.15f,.18f,.23f);
+
             }
         }
 

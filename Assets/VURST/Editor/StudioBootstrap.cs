@@ -58,6 +58,8 @@ namespace Vurst.Editor
             Set(controller,"_style",AssetDatabase.LoadAssetAtPath<StyleSheet>(Root + "/UI/Studio.uss"));
             ui.SetActive(true);
             PlayerSettings.productName = "VURST"; PlayerSettings.companyName = "NakaKoma";
+            PlayerSettings.SplashScreen.show = false; PlayerSettings.SplashScreen.showUnityLogo = false;
+            PlayerSettings.fullScreenMode = FullScreenMode.Windowed; PlayerSettings.resizableWindow = true;
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64,false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64,new[]{GraphicsDeviceType.Direct3D11});
             IncludeRuntimeShaders();

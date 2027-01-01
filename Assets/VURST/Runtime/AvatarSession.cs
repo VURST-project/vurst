@@ -14,6 +14,9 @@ namespace Vurst
         bool _disposed;
         Transform _trackedHead;
         HandRig _handRig;
+        bool _lookAtOwned;
+        VRM10ObjectLookAt.LookAtTargetTypes _previousLookAtType;
+        LookAtInput _previousLookAtInput;
         Quaternion _neutralHead;
 
         public async Task LoadAsync(string path)
@@ -37,6 +40,7 @@ namespace Vurst
                 Avatar = candidate;
                 _trackedHead = null;
                 _handRig = null;
+                _lookAtOwned=false;
                 candidate = null;
                 if (old) { old.gameObject.SetActive(false); Destroy(old.gameObject); }
             }
@@ -71,7 +75,19 @@ namespace Vurst
                 if (!_trackedHead) Avatar.TryGetBoneTransform(HumanBodyBones.Head, out _trackedHead);
                 if (_trackedHead) _neutralHead=_trackedHead.localRotation;
             }
-            if (_trackedHead) _trackedHead.localRotation=_neutralHead*Quaternion.Euler(0,0,pose.Roll);
+            if (_trackedHead) _trackedHead.localRotation=_neutralHead*pose.Rotation;
+            var look=Avatar.Runtime.LookAt;
+            if(pose.HasGaze)
+            {
+                if(!_lookAtOwned){_previousLookAtType=Avatar.LookAtTargetType;_previousLookAtInput=look.LookAtInput;_lookAtOwned=true;}
+                Avatar.LookAtTargetType=VRM10ObjectLookAt.LookAtTargetTypes.YawPitchValue;
+                look.SetYawPitchManually(pose.GazeDegrees.x,pose.GazeDegrees.y);
+            }
+            else if(_lookAtOwned)
+            {
+                look.SetYawPitchManually(0,0);
+                Avatar.LookAtTargetType=_previousLookAtType;look.LookAtInput=_previousLookAtInput;_lookAtOwned=false;
+            }
         }
 
         public void ApplyHands(SensingSample sample,float deltaTime=0)

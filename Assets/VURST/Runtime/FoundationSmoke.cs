@@ -69,6 +69,20 @@ namespace Vurst
             var pose=FacePose.From(new SensingSample(synthetic,4f/3f));
             if(Mathf.Abs(pose.Jaw-.6f)>.001f||Mathf.Abs(pose.BlinkLeft-.4f)>.001f||pose.Roll>=0||FacePose.From(null).Jaw!=0)
             {Fail("Face pose mapping failed.");yield break;}
+            var measuredRotation=Quaternion.Euler(12,25,8);
+            var measuredFrame=new SensingFrame(2,0,points,null,null,
+                new SensingRotation(measuredRotation.x,measuredRotation.y,measuredRotation.z,measuredRotation.w),
+                new SensingGaze(.4f,.3f),new SensingGaze(.4f,.3f));
+            var measuredSample=new SensingSample(measuredFrame,4f/3f);
+            var calibration=new CameraCalibration();
+            var measuredPose=FacePose.From(measuredSample,calibration);
+            if(!measuredPose.HasGaze||Quaternion.Angle(measuredPose.Rotation,Quaternion.identity)<20||Mathf.Abs(measuredPose.GazeDegrees.x+10)>.01f)
+            {Fail("Measured head/gaze mapping failed.");yield break;}
+            calibration.SetPlacement(12,60,-11,20,5,70,43,false);
+            if(!calibration.CaptureNeutral(measuredFrame)||Quaternion.Angle(calibration.CorrectHead(measuredFrame.HeadRotation.Value),Quaternion.identity)>.1f||
+                !calibration.TryGaze(measuredFrame,out var neutralGaze)||neutralGaze.sqrMagnitude>.01f)
+            {Fail("Neutral camera calibration failed.");yield break;}
+            Debug.Log("VURST_FACE_CHANNELS_PASS: 3D pose, gaze and neutral correction");
             var vertices = new Vector3[21];
             var frame = new TrackingFrame(1,true,Quaternion.identity,2,vertices,null);
             vertices[0] = Vector3.one;
@@ -122,7 +136,13 @@ namespace Vurst
                 session.ApplyFace(default,false);
                 if(!head||Quaternion.Angle(tilted,head.localRotation)<1||session.Avatar.Runtime.Expression.GetWeight(ExpressionKey.Aa)>.001f)
                 {Fail("VRM head reset or mouth reset failed.");yield break;}
-                Debug.Log("VURST_FACE_RIG_PASS: mouth and head roll, reset");
+                session.ApplyFace(measuredPose,false);
+                yield return null;
+                if(Quaternion.Angle(head.localRotation,Quaternion.identity)<10||
+                    Mathf.Abs(session.Avatar.Runtime.LookAt.Yaw-measuredPose.GazeDegrees.x)>.1f)
+                {Fail("Measured head and gaze did not reach VRM.");yield break;}
+                session.ApplyFace(default,false);
+                Debug.Log("VURST_FACE_RIG_PASS: mouth, head rotation, gaze and reset");
                 var handPoints=new SensingPoint[21];handPoints[0]=new SensingPoint(.5f,.75f,0);
                 for(int f=0;f<5;f++)
                 {

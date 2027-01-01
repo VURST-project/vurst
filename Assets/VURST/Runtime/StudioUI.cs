@@ -51,6 +51,12 @@ namespace Vurst
         Label _cameraStatus, _cameraDebugStatus, _cameraProvider, _fovSource;
         FloatField _horizontalFovField,_verticalFovField;
         bool _autoFov=true,_driverFovApplied;
+        Toggle _autoFovToggle;
+        Slider _smoothingControl,_micGainControl;
+        DropdownField _outputRateChoice,_sensingRateChoice;
+        string _preferredDeviceId="",_loadedAvatarPath="",_settingsPath,_lastSettingsJson;
+        bool _refreshingDevices,_settingsEnabled,_settingsReady;
+        double _nextSettingsSave;
         float _manualHfov=70,_manualVfov=43;
 
         Toggle _cameraDebugToggle;
@@ -218,7 +224,7 @@ namespace Vurst
             var roll=Field("回転 (°)",_calibration.Roll);
             var hfov=Field("水平FOV",_calibration.HorizontalFov,"カメラの水平画角。内部パラメータを取得できない場合は機種の仕様値を入力します。");_horizontalFovField=hfov;hfov.name="physical-horizontal-fov";
             var vfov=Field("垂直FOV",_calibration.VerticalFov,"カメラの垂直画角。内部パラメータを取得できない場合は機種の仕様値を入力します。");_verticalFovField=vfov;vfov.name="physical-vertical-fov";
-            var auto=new Toggle("FOV自動取得"){value=_autoFov,name="fov-auto-toggle"};box.Add(auto);_fovSource=new Label("手動");box.Add(_fovSource);
+            var auto=new Toggle("FOV自動取得"){value=_autoFov,name="fov-auto-toggle"};_autoFovToggle=auto;box.Add(auto);_fovSource=new Label("手動");box.Add(_fovSource);
             _contextTips.Attach(box,auto,"実際のカメラが内部パラメータを提供する場合は画角を自動算出します。非対応機種は手動入力できます。");
             auto.RegisterValueChangedCallback(e=>{_autoFov=e.newValue;UpdateCameraIntrinsics();});
             var mirror=new Toggle("反転"){value=_calibration.Mirror};box.Add(mirror);
@@ -371,6 +377,14 @@ namespace Vurst
         }
         void OnEnable()
         {
+            _settingsReady=false;
+            var args=System.Environment.GetCommandLineArgs();
+            _settingsEnabled=!args.Contains("-vurst-smoke")&&!args.Contains("-vurst-spout-validation");
+            _settingsPath=StudioSettingsStore.DefaultPath;
+            int settingsFile=System.Array.IndexOf(args,"-vurst-settings-file");
+            if(settingsFile>=0&&settingsFile+1<args.Length&&!string.IsNullOrWhiteSpace(args[settingsFile+1]))
+                _settingsPath=System.IO.Path.GetFullPath(args[settingsFile+1]);
+            var initial=_settingsEnabled?StudioSettingsStore.Load(_settingsPath):new StudioSettings();
             Application.runInBackground=true;
             QualitySettings.vSyncCount=0;
             Application.targetFrameRate=60;
@@ -426,7 +440,7 @@ namespace Vurst
             _outputResolution.RegisterValueChangedCallback(_=>{
                 if(!_sender.enabled)_camera.SetOutputResolution(OutputWidths[_outputResolution.index],OutputHeights[_outputResolution.index]);
             });
-            var outputRate=Choice(side,"FPS",new[]{"30","60","120"},1);
+            var outputRate=Choice(side,"FPS",new[]{"30","60","120"},1);_outputRateChoice=outputRate;
             outputRate.RegisterValueChangedCallback(_=>Application.targetFrameRate=new[]{30,60,120}[outputRate.index]);
             CameraControls(scene);
             side=Section(scene,"背景");
@@ -444,18 +458,23 @@ namespace Vurst
             _cameraRate=Choice(side,"取得FPS",new[]{"15","30","60"},1);
             _deviceChoice = new DropdownField("デバイス", new System.Collections.Generic.List<string>{"検出中"}, 0);
             side.Add(_deviceChoice);
+            _deviceChoice.RegisterValueChangedCallback(_=>{
+                if(!_refreshingDevices&&_devices!=null&&_deviceChoice.index>=0&&_deviceChoice.index<_devices.Count)
+                    _preferredDeviceId=_devices[_deviceChoice.index].Id;
+            });
             var refresh = IconButton("ic_system_rotate-counterclockwise_01","カメラ一覧を更新",RefreshCameras,"更新"); side.Add(refresh);
             _captureToggle = new Toggle("カメラ入力") { name = "camera-input-toggle" }; side.Add(_captureToggle);
             _cameraStatus = new Label("OFF") { name = "camera-input-status" }; side.Add(_cameraStatus);
             _cameraProvider=new Label("");_cameraProvider.style.display=DisplayStyle.None;side.Add(_cameraProvider);
             _captureToggle.RegisterValueChangedCallback(evt => {
-                if (!evt.newValue) { _capture.Stop(); _crop.ClearCache(); _cameraStatus.text = "OFF"; _trackingToggle.value = false; _cameraDebugToggle.value=false; RefreshCameras(); }
+                if (!evt.newValue) { _capture.Stop(); _crop.ClearCache(); _cameraStatus.text = "OFF"; _trackingToggle.value = false; _cameraDebugImage.image=null;_cameraDebug.Clear(); RefreshCameras(); }
                 else
                 {
                     try
                     {
                         if(_devices!=null&&_deviceChoice.index>=0&&_deviceChoice.index<_devices.Count)
                         {
+                            _preferredDeviceId=_devices[_deviceChoice.index].Id;
                             _capture.Dispose();
                             _capture=new CameraSession(CameraWidths[_cameraResolution.index],CameraHeights[_cameraResolution.index],CameraRates[_cameraRate.index]);
                             _lastCaptured=-1;
@@ -478,7 +497,7 @@ namespace Vurst
             _models=System.IO.Path.Combine(Application.streamingAssetsPath,"Models");
             _sensingResolution=Choice(side,"推論解像度",new[]{"320 max","480 max","640 max","1280 max","Native"},2);
             _contextTips.Attach(side,_sensingResolution,"推論画像の長辺の上限。小さくすると負荷は下がります。");
-            var sensingRate=Choice(side,"推論FPS",new[]{"10","15","30","60"},2);
+            var sensingRate=Choice(side,"推論FPS",new[]{"10","15","30","60"},2);_sensingRateChoice=sensingRate;
             sensingRate.RegisterValueChangedCallback(_=>{_sensingRate=SensingRates[sensingRate.index];_nextSensingSubmit=0;});
             _sensing=new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge));
             _trackingToggle=new Toggle("トラッキング") { name="tracking-toggle" }; side.Add(_trackingToggle);
@@ -498,7 +517,7 @@ namespace Vurst
             var channels=Section(tracking,"部位・平滑化");
             _headChannel=new Toggle("頭部"){value=true};_gazeChannel=new Toggle("視線"){value=true};_blinkChannel=new Toggle("瞬き・顎"){value=true};_handChannel=new Toggle("手指"){value=true};
             foreach(var c in new[]{_headChannel,_gazeChannel,_blinkChannel,_handChannel})channels.Add(c);
-            AddSlider(channels,"応答速度",5,50,25,v=>_smoothing=v,"高くすると動きが速く追従し、低くすると滑らかになります。");
+            _smoothingControl=AddSlider(channels,"応答速度",5,50,25,v=>_smoothing=v,"高くすると動きが速く追従し、低くすると滑らかになります。");
             CalibrationControls(calibration);
             side=Section(tracking,"計測");
             _performance=new Label("計測待ち");_performance.style.whiteSpace=WhiteSpace.Normal;side.Add(_performance);
@@ -508,7 +527,7 @@ namespace Vurst
                 if (!evt.newValue) _mic.StopCapture();
                 else if (!_mic.StartCapture()) { mic.SetValueWithoutNotify(false); SetStatus("マイクがありません"); }
             });
-            AddSlider(side, "感度", 1, 40, 12, v => _mic.Gain = v,"マイク音量に対する口の開き具合です。");
+            _micGainControl=AddSlider(side, "感度", 1, 40, 12, v => _mic.Gain = v,"マイク音量に対する口の開き具合です。");
             _meter = new Label("口 0%"); side.Add(_meter);
             side=Section(outputPage,"Spout");
             var output = new Toggle("Spout出力"); side.Add(output);
@@ -539,17 +558,84 @@ namespace Vurst
             });
             _status = new Label("VRM未読込") { name = "status" };
             root.Add(_status);
-            SelectTab(0);RefreshCameras();
+            RestoreSettings(initial);
+            RefreshCameras();
+            _lastSettingsJson=StudioSettingsStore.Encode(SnapshotSettings());
+            _nextSettingsSave=Time.realtimeSinceStartupAsDouble+.5;
+            _settingsReady=true;
+            if(_settingsEnabled&&!string.IsNullOrWhiteSpace(_loadedAvatarPath))
+            {
+                if(System.IO.File.Exists(_loadedAvatarPath)&&string.Equals(System.IO.Path.GetExtension(_loadedAvatarPath),".vrm",System.StringComparison.OrdinalIgnoreCase))
+                    root.schedule.Execute(()=>{if(_settingsReady&&_path.value==_loadedAvatarPath)Load();}).StartingIn(50);
+                else SetStatus("前回のVRMが見つかりません");
+            }
+
         }
+        internal StudioSettings SnapshotSettings()
+        {
+            return new StudioSettings {
+                avatarPath=_loadedAvatarPath,cameraId=_preferredDeviceId,
+                captureWidth=CameraWidths[_cameraResolution.index],captureFps=CameraRates[_cameraRate.index],
+                sensingEdge=SensingEdges[_sensingResolution.index],sensingFps=SensingRates[_sensingRateChoice.index],
+                outputWidth=OutputWidths[_outputResolution.index],renderFps=Application.targetFrameRate,activeTab=_activeTab,
+                transparent=_transparent.value,background=_background,
+                virtualFocus=_camera.Focus,virtualAngles=new Vector3(_camera.Pitch,_camera.Yaw,_camera.Roll),
+                virtualDistance=_camera.Distance,virtualFov=_camera.Fov,orthographic=_camera.Orthographic,
+                preview=_cameraDebugToggle.value,autoFov=_autoFov,mirror=_calibration.Mirror,
+                physicalPosition=new Vector3(_calibration.SideOffsetCm,_calibration.HeightOffsetCm,_calibration.DistanceCm),
+                physicalAngles=new Vector3(_calibration.Pitch,_calibration.Yaw,_calibration.Roll),
+                manualHorizontalFov=_manualHfov,manualVerticalFov=_manualVfov,crop=_crop.Bounds,
+                head=_headChannel.value,gaze=_gazeChannel.value,blink=_blinkChannel.value,hands=_handChannel.value,
+                smoothing=_smoothing,micGain=_micGainControl.value
+            };
+        }
+        internal void RestoreSettings(StudioSettings settings)
+        {
+            settings.Sanitize();
+            _loadedAvatarPath=settings.avatarPath;_path.SetValueWithoutNotify(settings.avatarPath);
+            _preferredDeviceId=settings.cameraId;
+            _cameraResolution.index=System.Array.IndexOf(CameraWidths,settings.captureWidth);_cameraRate.index=System.Array.IndexOf(CameraRates,settings.captureFps);
+            _sensingResolution.index=System.Array.IndexOf(SensingEdges,settings.sensingEdge);_sensingRateChoice.index=System.Array.IndexOf(SensingRates,settings.sensingFps);
+            _sensingEdge=settings.sensingEdge;_sensingRate=settings.sensingFps;
+            _outputResolution.index=System.Array.IndexOf(OutputWidths,settings.outputWidth);
+            _outputRateChoice.index=System.Array.IndexOf(new[]{30,60,120},settings.renderFps);
+            _camera.SetOutputResolution(OutputWidths[_outputResolution.index],OutputHeights[_outputResolution.index]);
+            Application.targetFrameRate=settings.renderFps;
+            _background=settings.background;_transparent.SetValueWithoutNotify(settings.transparent);_camera.SetBackground(settings.transparent,settings.background);
+            _camera.FocusX=settings.virtualFocus.x;_camera.Height=settings.virtualFocus.y;_camera.FocusZ=settings.virtualFocus.z;
+            _camera.Pitch=settings.virtualAngles.x;_camera.Yaw=settings.virtualAngles.y;_camera.Roll=settings.virtualAngles.z;
+            _camera.Distance=settings.virtualDistance;_camera.Fov=settings.virtualFov;_camera.Orthographic=settings.orthographic;SyncCameraFields();
+            _autoFov=settings.autoFov;_autoFovToggle.SetValueWithoutNotify(_autoFov);
+            _manualHfov=settings.manualHorizontalFov;_manualVfov=settings.manualVerticalFov;_driverFovApplied=false;
+            _calibration.SetPlacement(settings.physicalPosition.y,settings.physicalPosition.z,settings.physicalAngles.x,settings.physicalAngles.y,settings.physicalAngles.z,_manualHfov,_manualVfov,settings.mirror,settings.physicalPosition.x);
+            _calibration.ResetNeutral();_calibrationState.text="未校正";_syncCalibrationFields?.Invoke();UpdateCameraIntrinsics();
+            SetCrop(settings.crop);
+            _headChannel.SetValueWithoutNotify(settings.head);_gazeChannel.SetValueWithoutNotify(settings.gaze);
+            _blinkChannel.SetValueWithoutNotify(settings.blink);_handChannel.SetValueWithoutNotify(settings.hands);
+            _smoothing=settings.smoothing;_smoothingControl.SetValueWithoutNotify(settings.smoothing);
+            _mic.Gain=settings.micGain;_micGainControl.SetValueWithoutNotify(settings.micGain);
+            _cameraDebugToggle.SetValueWithoutNotify(settings.preview);
+            SelectTab(settings.activeTab);SyncDiagnostics();
+        }
+        void FlushSettings()
+        {
+            if(!_settingsEnabled||!_settingsReady||!_camera||_path==null)return;
+            string json=StudioSettingsStore.Encode(SnapshotSettings());
+            if(json==_lastSettingsJson)return;
+            if(StudioSettingsStore.Save(_settingsPath,json))_lastSettingsJson=json;
+            else {_nextSettingsSave=Time.realtimeSinceStartupAsDouble+10;SetStatus("設定保存失敗");}
+        }
+        void OnApplicationQuit(){FlushSettings();_settingsReady=false;}
+
         DropdownField Choice(VisualElement parent,string label,string[] values,int index)
         {
             var field=new DropdownField(label,new System.Collections.Generic.List<string>(values),index);
             parent.Add(field);return field;
         }
-        void AddSlider(VisualElement parent,string name,float min,float max,float val,System.Action<float> set,string tip=null)
+        Slider AddSlider(VisualElement parent,string name,float min,float max,float val,System.Action<float> set,string tip=null)
         {
             var s = new Slider(name,min,max) { value = val, showInputField = true };
-            s.RegisterValueChangedCallback(e => set(e.newValue)); parent.Add(s);if(tip!=null)_contextTips.Attach(parent,s,tip);
+            s.RegisterValueChangedCallback(e => set(e.newValue)); parent.Add(s);if(tip!=null)_contextTips.Attach(parent,s,tip);return s;
         }
         void AddColor(VisualElement parent,string text,Color c)
         {
@@ -558,7 +644,7 @@ namespace Vurst
         async void Load()
         {
             _load.SetEnabled(false); SetStatus("読込中");
-            try { await _avatar.LoadAsync(_path.value); SetStatus("読込完了"); }
+            try { string chosen=_path.value;await _avatar.LoadAsync(chosen);_loadedAvatarPath=chosen;SetStatus("読込完了"); }
             catch (System.Exception e) { SetStatus("VRM読込失敗");_status.tooltip=e.Message; }
             finally { _load.SetEnabled(true); }
         }
@@ -571,8 +657,8 @@ namespace Vurst
             if(_capture.IsStopping){_captureToggle.SetEnabled(false);_cameraStatus.text="停止中";return;}
             try
             {
-                string selected=null;
-                if(_devices!=null&&_deviceChoice.index>=0&&_deviceChoice.index<_devices.Count)
+                string selected=_preferredDeviceId;
+                if(string.IsNullOrEmpty(selected)&&_devices!=null&&_deviceChoice.index>=0&&_deviceChoice.index<_devices.Count)
                     selected=_devices[_deviceChoice.index].Id;
                 var next=_capture.ListDevices();
                 if(!force&&CameraDeviceSelection.SameList(_devices,next)){
@@ -580,19 +666,22 @@ namespace Vurst
                     if(_cameraStatus.text=="停止中")_cameraStatus.text=next.Count==0?"カメラなし":"OFF";
                     return;
                 }
+                _refreshingDevices=true;
                 _devices=next;
                 _deviceChoice.choices=next.Count==0
                     ? new System.Collections.Generic.List<string>{"カメラなし"}
                     : next.Select(x=>x.DisplayName).ToList();
                 int index=CameraDeviceSelection.PreferredIndex(next,selected);
                 _deviceChoice.index=index<0?0:index;
+                _refreshingDevices=false;
                 _captureToggle.SetEnabled(next.Count>0);
                 _cameraStatus.text=next.Count==0?"カメラなし":"OFF";
             }
-            catch(System.Exception e){_cameraStatus.text="検出失敗";_cameraStatus.tooltip=e.Message;}
+            catch(System.Exception e){_refreshingDevices=false;_cameraStatus.text="検出失敗";_cameraStatus.tooltip=e.Message;}
         }
         void OnDisable()
         {
+            FlushSettings();_settingsReady=false;
             if(_cameraDebugImage!=null)_cameraDebugImage.image=null;
             _cameraDebug?.Dispose();_cameraDebug=null;
             _crop.ClearCache();_physicalViewport?.Dispose();_physicalViewport=null;
@@ -608,6 +697,7 @@ namespace Vurst
         void Update()
         {
             double now=Time.realtimeSinceStartupAsDouble;
+            if(_settingsEnabled&&_settingsReady&&now>=_nextSettingsSave){_nextSettingsSave=now+.5;FlushSettings();}
             _renderFrames++;
             if(_capture!=null&&!_capture.Active&&now>=_nextDeviceRefresh)RefreshCameras(false);
             if(_capture!=null&&_capture.Active)

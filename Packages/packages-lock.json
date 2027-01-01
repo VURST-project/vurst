@@ -173,6 +173,23 @@
       },
       "hash": "0c9d3359e661af860938ec250eec79a0ac92df46"
     },
+    "com.vurst.plugin-sdk": {
+      "version": "https://github.com/VURST-project/plugin-sdk.git#77a31eeb77dbfef389f5cc9cf048673e446cbbba",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {},
+      "hash": "77a31eeb77dbfef389f5cc9cf048673e446cbbba"
+    },
+    "com.vurst.service-audio": {
+      "version": "https://github.com/VURST-project/service-audio.git#d783203c16c295e13adc64c726828dbbd010cd20",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {
+        "com.vurst.plugin-sdk": "0.1.0-preview.1",
+        "com.unity.modules.audio": "1.0.0"
+      },
+      "hash": "d783203c16c295e13adc64c726828dbbd010cd20"
+    },
     "jp.keijiro.klak.spout": {
       "version": "https://github.com/keijiro/KlakSpout.git?path=/Packages/jp.keijiro.klak.spout#2.0.6",
       "depth": 0,

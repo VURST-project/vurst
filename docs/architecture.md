@@ -64,3 +64,6 @@ The SDK is a dependency boundary, not a process boundary. Start with trusted, ex
 4. NDI, post effects and third-party plugins follow once the host and SDK lifecycle is validated. Keep personal avatars, camera recordings, keys and generated models out of every repository.
 
 Do not rewrite the verified app or introduce empty repositories just to match the target diagram. Confirm any public visibility and licenses separately.
+
+## Pipeline contract
+Each service owns independently scheduled typed stages. The default implementation executes PreHook, Action, PostHook, then the next enabled stage; users/plugins may insert, omit, disable or reorder stages when constructing a configuration. This is not a single shared clock across video, audio and sensing. Failure stops the service invocation and reports the stage and phase; device effects are not automatically rolled back. The SDK is extracted into the plugin-sdk UPM repository, and service-audio is the first official provider; the Unity host owns gain and VRM expression mapping. Both are pinned by commit in Packages/manifest.json.

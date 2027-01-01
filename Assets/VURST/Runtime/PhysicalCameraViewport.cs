@@ -31,9 +31,8 @@ namespace Vurst
         bool _viewOrthographic;
         readonly Button[] _modeButtons=new Button[3];
         int _mode, _pointer=-1, _dragMode, _axis=-1;
-        readonly SceneFlythrough _flight=new();
-        internal bool Flying=>_flight.Active;
-        internal void HandleFlightKey(KeyCode key,bool down)=>_flight.HandleKey(key,down);
+        Vector3 _orbitAnchor;
+        internal Vector3 OrbitAnchor => PlacementBounds().center;
         internal Vector3 ViewPosition=>_viewCamera.transform.position;
         internal Quaternion ViewRotation=>_viewCamera.transform.rotation;
         Vector2 _lastPointer, _rotationTangent;
@@ -133,7 +132,7 @@ namespace Vurst
             hint.AddToClassList("local-tag");
             Element.Add(hint);
             _orientation=new SceneOrientationGizmo(()=>_viewCamera.transform.rotation,
-                angles=>{_viewPitch=angles.x;_viewYaw=angles.y;Refresh();},
+                angles=>{SetOrbitAngles(angles.x,angles.y,OrbitAnchor);Refresh();},
                 ()=>_viewOrthographic,()=>{_viewOrthographic=!_viewOrthographic;Refresh();});
             Element.Add(_orientation);
             SetMode(0);
@@ -224,37 +223,35 @@ namespace Vurst
             return true;
         }
 
-        void FramePlacement()
+        Bounds PlacementBounds()
         {
             var eye=EyeAnchor();
             var bounds=new Bounds(eye,Vector3.one*.3f);
             bounds.Encapsulate(WorldPosition(eye,PlacementCm()));
+            return bounds;
+        }
+        void FramePlacement()
+        {
+            var eye=EyeAnchor();
+            var bounds=PlacementBounds();
             _viewPan=bounds.center-(eye+new Vector3(0,-.14f,.3f));
-            _viewDistance=Mathf.Clamp(SceneFlythrough.FrameDistance(bounds.extents.magnitude,42,960f/540f),.45f,10f);
+            _viewDistance=Mathf.Clamp(SceneOrbit.FrameDistance(bounds.extents.magnitude,42,960f/540f),.45f,10f);
             Refresh();
         }
         internal void CancelNavigation()
         {
             int id=_pointer;bool editing=id>=0&&_dragMode<2;
-            _pointer=-1;_axis=-1;_flight.Stop();
+            _pointer=-1;_axis=-1;
             if(id>=0&&Element.HasPointerCapture(id))Element.ReleasePointer(id);
             if(editing)_endEdit?.Invoke();
             if(id>=0)Refresh();
         }
-        internal void TickNavigation(float dt)
+        void SetOrbitAngles(float pitch,float yaw,Vector3 anchor)
         {
-            if(!_active||_disposed)return;
-            if(_flight.Active&&!SceneFlythrough.RightHeld)CancelNavigation();
-            var movement=_flight.Tick(_viewCamera.transform.rotation,dt);
-            if(movement.sqrMagnitude>0){_viewPan+=movement;Refresh();}
-        }
-        void Look(Vector2 delta)
-        {
-            var old=Quaternion.Euler(_viewPitch,_viewYaw,0);
-            SceneFlythrough.Look(ref _viewYaw,ref _viewPitch,delta);
-            var next=Quaternion.Euler(_viewPitch,_viewYaw,0);
-            // Keep the authoring camera in place while changing its forward direction.
-            _viewPan+=(next*Vector3.forward-old*Vector3.forward)*_viewDistance;
+            var before=Quaternion.Euler(_viewPitch,_viewYaw,0);
+            var baseFocus=EyeAnchor()+new Vector3(0,-.14f,.3f);
+            _viewPitch=pitch;_viewYaw=yaw;
+            _viewPan=SceneOrbit.RotateFocus(baseFocus+_viewPan,anchor,before,Quaternion.Euler(_viewPitch,_viewYaw,0))-baseFocus;
         }
         // Fit translation to two eye rays while keeping chosen rotation and FOV.
         // This estimates framing at avatar scale, not physical camera distance.
@@ -502,8 +499,8 @@ namespace Vurst
         {
             Element.RegisterCallback<PointerDownEvent>(e=>{
                 if(e.target!=Element||_pointer>=0||(e.button!=0&&e.button!=1&&e.button!=2))return;
-                _dragMode=e.button==2?3:e.altKey&&e.button==1?4:e.altKey?2:e.button==1?(_viewOrthographic?2:5):_mode==2?3:_mode;
-                _lastPointer=PointerLocal(e.position);
+                _dragMode=e.button==2?3:e.altKey&&e.button==1?4:e.altKey?2:e.button==1?2:_mode==2?3:_mode;
+                _lastPointer=PointerLocal(e.position);_orbitAnchor=OrbitAnchor;
                 _axis=_dragMode==0?HitAxis(_lastPointer):_dragMode==1?HitRotationRing(_lastPointer):-1;
                 if(_dragMode<2&&_axis<0)
                 {
@@ -514,7 +511,6 @@ namespace Vurst
                 Element.Focus();
                 _pointer=e.pointerId;
                 if(_dragMode<2)_beginEdit?.Invoke();
-                if(e.button==1&&!e.altKey)_flight.Start();
                 Element.CapturePointer(_pointer);
                 e.StopPropagation();Refresh();
             });
@@ -539,12 +535,8 @@ namespace Vurst
                 }
                 else if(_dragMode==4)
                     _viewDistance=Mathf.Clamp(_viewDistance*Mathf.Exp(-(d.x+d.y)*.015f),.45f,10f);
-                else if(_dragMode==5)Look(d);
-                else
-                {
-                    _viewYaw=Mathf.Repeat(_viewYaw+d.x*.35f+180,360)-180;
-                    _viewPitch=Mathf.Clamp(_viewPitch-d.y*.35f,-80,80);
-                }
+                else SetOrbitAngles(Mathf.Clamp(_viewPitch-d.y*.35f,-80,80),
+                    Mathf.Repeat(_viewYaw+d.x*.35f+180,360)-180,_orbitAnchor);
                 Refresh();e.StopPropagation();
             });
             Element.RegisterCallback<PointerUpEvent>(e=>{
@@ -556,8 +548,7 @@ namespace Vurst
             Element.RegisterCallback<FocusOutEvent>(_=>CancelNavigation());
             Element.RegisterCallback<DetachFromPanelEvent>(_=>CancelNavigation());
             Element.RegisterCallback<WheelEvent>(e=>{
-                if(_flight.Active)_flight.AdjustSpeed(e.delta.y);
-                else _viewDistance=Mathf.Clamp(_viewDistance*Mathf.Exp(e.delta.y*.07f),.45f,10f);
+                _viewDistance=Mathf.Clamp(_viewDistance*Mathf.Exp(e.delta.y*.07f),.45f,10f);
                 Refresh();e.StopPropagation();
             });
         }

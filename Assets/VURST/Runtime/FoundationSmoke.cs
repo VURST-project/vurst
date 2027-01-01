@@ -111,14 +111,24 @@ namespace Vurst
                 }
             }
             studio.SelectTab(1);
-            studio.UpdateAvatarFileLabel("C:/fixtures/"+new string('L',120)+".vrm");
+            var historyBaseline=studio.SnapshotSettings();
+            var historyExample=studio.SnapshotSettings();
+            historyExample.avatarPath="C:/fixtures/"+new string('L',120)+".vrm";
+            historyExample.avatarHistory=new[]{historyExample.avatarPath,"C:/fixtures/Second.vrm","C:/fixtures/second.vrm","invalid.txt"};
+            studio.RestoreSettings(historyExample);
             for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
-            var vrmPicker=root.Q<Button>("vrm-file-picker");
+            var vrmPicker=root.Q<Button>("vrm-history-load");
             var vrmName=root.Q<Label>("vrm-file-name");
             if(vrmPicker==null||vrmName==null||vrmName.text.Contains("/")||vrmName.text.Length!=124||
-                vrmPicker.worldBound.xMax>inspector.worldBound.xMax||vrmName.worldBound.xMax>vrmPicker.worldBound.xMax)
-            {Fail("Long VRM filename expanded the Inspector or exposed its directory.");yield break;}
-            studio.UpdateAvatarFileLabel(studio.SnapshotSettings().avatarPath);
+                vrmPicker.worldBound.xMax>inspector.worldBound.xMax||vrmName.worldBound.xMax>vrmPicker.worldBound.xMax||
+                root.Query<Button>("vrm-history-load").ToList().Count!=2||
+                !vrmPicker.ClassListContains("selected")||studio.SnapshotSettings().avatarHistory.Length!=2)
+            {Fail("VRM history layout, migration or case-insensitive deduplication failed.");yield break;}
+            studio.RemoveAvatarHistory("C:/fixtures/Second.vrm");
+            studio.RemoveAvatarHistory(historyExample.avatarPath);
+            if(studio.SnapshotSettings().avatarHistory.Length!=1)
+            {Fail("History removal removed the current avatar or failed to remove an inactive entry.");yield break;}
+            studio.RestoreSettings(historyBaseline);
             Debug.Log("VURST_INSPECTOR_LAYOUT_PASS: header mark, hidden scrollbars, no horizontal overflow, compact long filename, vertical access="+wheelAccess);
             studio.SelectTab(3);yield return null;
             var fovAuto=root.Q<Toggle>("fov-auto-toggle");
@@ -359,9 +369,13 @@ namespace Vurst
                 CaptureOverlay("calibration.png");studio.SelectTab(0);
                 for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
                 CaptureOverlay("scene.png");
-                studio.SelectTab(1);studio.UpdateAvatarFileLabel("C:/fixtures/SampleAvatar.vrm");
+                studio.SelectTab(1);
+                var previewBaseline=studio.SnapshotSettings();var previewHistory=studio.SnapshotSettings();
+                previewHistory.avatarPath="C:/fixtures/SampleAvatar.vrm";
+                previewHistory.avatarHistory=new[]{"C:/fixtures/SampleAvatar.vrm","C:/fixtures/SecondAvatar.vrm","C:/fixtures/ThirdAvatar.vrm"};
+                studio.RestoreSettings(previewHistory);
                 for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
-                CaptureOverlay("avatar.png");studio.UpdateAvatarFileLabel(studio.SnapshotSettings().avatarPath);
+                CaptureOverlay("avatar.png");studio.RestoreSettings(previewBaseline);
                 panelSettings.targetTexture=originalTarget;
                 Destroy(target);Destroy(overlayMarker);Destroy(previewMaterial);
                 yield return null;
@@ -512,6 +526,30 @@ namespace Vurst
                     root.Q<Label>("vrm-file-name").text!=System.IO.Path.GetFileName(arg[vrmIndex+1]))
                 { Fail("Invalid import did not preserve current avatar and name."); yield break; }
                 Debug.Log("VURST_VRM_PICKER_PASS: filename-only selection, remembered successful path, failed import preserves avatar");
+                // Two distinct local paths to the supplied fixture demonstrate real imports,
+                // row selection, current indicator, MRU order and non-destructive removal.
+                string secondPath=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"vurst-history-"+Guid.NewGuid().ToString("N")+".vrm");
+                try{
+                    System.IO.File.Copy(arg[vrmIndex+1],secondPath);
+                    var second=studio.LoadAvatarAsync(secondPath);
+                    while(!second.IsCompleted)yield return null;
+                    if(second.IsFaulted||!second.Result||studio.SnapshotSettings().avatarHistory[0]!=secondPath)
+                    {Fail("Second VRM was not added to history.");yield break;}
+                    studio.SelectTab(1);yield return null;
+                    var previousRow=root.Query<Button>("vrm-history-load").ToList()[1];
+                    previousRow.Focus();
+                    using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=previousRow;previousRow.SendEvent(submit);}
+                    double switchDeadline=Time.realtimeSinceStartupAsDouble+25;
+                    while(studio.SnapshotSettings().avatarPath!=arg[vrmIndex+1]&&Time.realtimeSinceStartupAsDouble<switchDeadline)yield return null;
+                    var history=studio.SnapshotSettings().avatarHistory;
+                    if(history.Length!=2||history[0]!=arg[vrmIndex+1]||history[1]!=secondPath||!session.Avatar)
+                    {Fail("Clicking a saved avatar did not switch and reorder it.");yield break;}
+                    studio.RemoveAvatarHistory(secondPath);
+                    if(studio.SnapshotSettings().avatarHistory.Length!=1||!System.IO.File.Exists(secondPath))
+                    {Fail("History removal deleted the actual file or failed.");yield break;}
+                    studio.SelectTab(0);
+                }finally{if(System.IO.File.Exists(secondPath))System.IO.File.Delete(secondPath);}
+                Debug.Log("VURST_VRM_HISTORY_PASS: successful imports, row selection, MRU dedup, removal preserves original file");
                 session.ApplyFace(pose,false);
                 yield return null;
                 if(Mathf.Abs(session.Avatar.Runtime.Expression.GetWeight(ExpressionKey.Aa)-.6f)>.001f)

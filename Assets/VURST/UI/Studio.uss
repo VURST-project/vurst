@@ -101,8 +101,13 @@ Label { color: #f2f0eb; }
 .scene-tool-key { position: absolute; bottom: 0; right: 1px; font-size: 8px; color: #b8bcc4; background-color: rgba(26,29,34,0.88); padding: 0 1px; -unity-text-align: middle-center; }
 .gizmo-tools .scene-nav-command.selected { border-color: #5685b9; background-color: #263b53; }
 
-/* Compact VRM selection: the native picker is the only button; file names never widen the panel. */
-.vrm-file-picker { height: 34px; min-width: 0; flex-shrink: 0; flex-direction: row; align-items: center; justify-content: flex-start; padding: 4px 8px; margin: 0; border-radius: 4px; }
+/* Compact VRM history: a successful import adds one selectable filename row. */
+.vrm-file-picker { height: 34px; min-width: 0; flex-grow: 1; flex-shrink: 1; flex-direction: row; align-items: center; justify-content: flex-start; padding: 4px 8px; margin: 0; border-radius: 4px; }
 .vrm-file-icon { width: 16px; height: 16px; margin-right: 7px; flex-shrink: 0; }
 .vrm-file-name { flex-grow: 1; flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -unity-text-align: middle-left; }
-.vrm-picker-icon { width: 17px; height: 17px; margin-left: 6px; flex-shrink: 0; }
+.vrm-add-button { width: 26px; min-height: 23px; height: 23px; margin: 0; padding: 0; font-size: 18px; flex-shrink: 0; }
+.vrm-history-row { flex-direction: row; align-items: center; min-width: 0; margin-bottom: 3px; }
+.vrm-file-picker.selected { background-color: #263b53; border-color: #5685b9; }
+.vrm-active-check { color: #b8d4f4; font-size: 14px; flex-shrink: 0; margin-left: 4px; }
+.vrm-history-remove { width: 26px; min-height: 26px; height: 26px; margin-left: 3px; padding: 0; flex-shrink: 0; border-width: 0; background-color: rgba(0,0,0,0); font-size: 18px; color: #b8bcc4; }
+.vrm-history-remove:hover { color: #f2f0eb; background-color: #343b46; }

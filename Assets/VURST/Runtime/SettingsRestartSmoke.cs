@@ -43,7 +43,7 @@ namespace Vurst
             {
                 case "write":
                     var preferences=studio.SnapshotSettings();
-                    preferences.avatarPath=fixture;
+                    preferences.avatarPath=fixture;preferences.avatarHistory=new[]{fixture,"C:/fixtures/Second.vrm",fixture};
                     preferences.captureWidth=1280;preferences.captureFps=60;preferences.outputWidth=1280;
                     preferences.manualHorizontalFov=89;preferences.crop=new Rect(.1f,.2f,.6f,.7f);
                     preferences.virtualDistance=2.2f;preferences.activeTab=3;preferences.preview=true;
@@ -55,7 +55,7 @@ namespace Vurst
                     Debug.Log("VURST_SETTINGS_RESTART_WRITE_PASS");break;
                 case "read":
                     var restored=studio.SnapshotSettings();
-                    if(restored.avatarPath!=fixture||restored.captureWidth!=1280||restored.captureFps!=60||
+                    if(restored.avatarPath!=fixture||restored.avatarHistory.Length!=2||restored.avatarHistory[0]!=fixture||restored.avatarHistory[1]!="C:/fixtures/Second.vrm"||restored.captureWidth!=1280||restored.captureFps!=60||
                         restored.outputWidth!=1280||Mathf.Abs(restored.manualHorizontalFov-89)>.01f||
                         Mathf.Abs(restored.crop.width-.6f)>.001f||Mathf.Abs(restored.virtualDistance-2.2f)>.01f||
                         restored.activeTab!=3||!restored.preview)

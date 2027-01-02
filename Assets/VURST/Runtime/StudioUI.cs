@@ -154,7 +154,7 @@ namespace Vurst
         Toggle _autoFovToggle;
         Slider _micGainControl;
         SliderInt _headResponse,_gazeResponse,_expressionResponse,_torsoResponse,_armResponse,_fingerResponse,_legResponse;
-        DropdownField _outputRateChoice,_sensingRateChoice;
+        DropdownField _outputRateChoice,_sensingRateChoice,_bodyRateChoice;
         string _preferredDeviceId="",_loadedAvatarPath="",_settingsPath,_lastSettingsJson;
         bool _refreshingDevices,_settingsEnabled,_settingsReady;
         double _nextSettingsSave;
@@ -186,7 +186,7 @@ namespace Vurst
         int _renderFrames,_capturedFrames;
         long _lastCaptured=-1,_lastResultIndex;
         double _captureCost;
-        int _sensingEdge=640,_sensingRate=30;
+        int _sensingEdge=640,_sensingRate=30,_bodyRate=30;
         FacePose _smoothedFace;
         readonly CameraCalibration _calibration=new CameraCalibration();
         Label _performance;
@@ -935,6 +935,8 @@ namespace Vurst
             _contextTips.Attach(side,_sensingResolution,"推論画像の長辺の上限。小さくすると負荷は下がります。");
             var sensingRate=Choice(side,"推論FPS",new[]{"10","15","30","60"},2);_sensingRateChoice=sensingRate;
             sensingRate.RegisterValueChangedCallback(_=>{_sensingRate=SensingRates[sensingRate.index];_nextSensingSubmit=0;});
+            _bodyRateChoice=Choice(side,"Body FPS",new[]{"10","15","30","60"},2);
+            _bodyRateChoice.RegisterValueChangedCallback(_=>{_bodyRate=SensingRates[_bodyRateChoice.index];_nextBodySubmit=0;});
             _sensing=new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge));
             _sensingAvailable=()=>SensingProvider.IsAvailable(_models);
             _bodySensing=new SensingSession(()=>SensingProvider.CreateBody(_models,_sensingEdge));
@@ -1081,7 +1083,7 @@ namespace Vurst
             return new StudioSettings {
                 avatarPath=_loadedAvatarPath,avatarHistory=(string[])_avatarHistory.Clone(),avatarFaceProfiles=_faceCorrespondence.Snapshot(),cameraId=_preferredDeviceId,
                 captureWidth=CameraWidths[_cameraResolution.index],captureFps=CameraRates[_cameraRate.index],
-                sensingEdge=SensingEdges[_sensingResolution.index],sensingFps=SensingRates[_sensingRateChoice.index],
+                sensingEdge=SensingEdges[_sensingResolution.index],sensingFps=SensingRates[_sensingRateChoice.index],bodyFps=SensingRates[_bodyRateChoice.index],
                 outputWidth=OutputWidths[_outputResolution.index],renderFps=Application.targetFrameRate,activeTab=_activeTab,inspectorVisible=_inspectorVisible,collapsedSections=_collapsedSections.OrderBy(x=>x).ToArray(),
                 transparent=_transparent.value,background=_background,
                 virtualFocus=_camera.Focus,virtualAngles=new Vector3(_camera.Pitch,_camera.Yaw,_camera.Roll),
@@ -1107,7 +1109,7 @@ namespace Vurst
             _preferredDeviceId=settings.cameraId;
             _cameraResolution.index=System.Array.IndexOf(CameraWidths,settings.captureWidth);_cameraRate.index=System.Array.IndexOf(CameraRates,settings.captureFps);
             _sensingResolution.index=System.Array.IndexOf(SensingEdges,settings.sensingEdge);_sensingRateChoice.index=System.Array.IndexOf(SensingRates,settings.sensingFps);
-            _sensingEdge=settings.sensingEdge;_sensingRate=settings.sensingFps;
+            _sensingEdge=settings.sensingEdge;_sensingRate=settings.sensingFps;_bodyRate=settings.bodyFps;_bodyRateChoice.index=System.Array.IndexOf(SensingRates,_bodyRate);
             _outputResolution.index=System.Array.IndexOf(OutputWidths,settings.outputWidth);
             _outputRateChoice.index=System.Array.IndexOf(new[]{30,60,120},settings.renderFps);
             _camera.SetOutputResolution(OutputWidths[_outputResolution.index],OutputHeights[_outputResolution.index]);
@@ -1546,7 +1548,7 @@ namespace Vurst
                     var submit=FramePacingWindow.Stamp();
                     var input=ProcessInput(_capture.LatestFrame);
                     if(faceDue){_nextSensingSubmit=now+1.0/_sensingRate;_sensing.Submit(input);}
-                    if(bodyDue){_nextBodySubmit=now+1.0/System.Math.Min(15,_sensingRate);_bodySensing.Submit(input);}
+                    if(bodyDue){_nextBodySubmit=now+1.0/_bodyRate;_bodySensing.Submit(input);}
                     _pacing.Tracking(FramePacingWindow.Elapsed(submit));
                     }
                 }

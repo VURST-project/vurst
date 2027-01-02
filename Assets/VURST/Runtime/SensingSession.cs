@@ -121,7 +121,7 @@ namespace Vurst
                     {
                         if(!_active)break;
                         _latest=new SensingSample(frame,aspect,inferenceMs,++_resultIndex,input);
-                        _status=$"Face: {(frame.HasFace ? "yes" : "no")} / Hands: {frame.Hands.Count}";
+                        _status=$"Face: {(frame.HasFace ? "yes" : "no")} / Hands: {frame.Hands.Count} / Pose: {(frame.HasBody ? "yes" : "no")}";
                     }
                 }
             }

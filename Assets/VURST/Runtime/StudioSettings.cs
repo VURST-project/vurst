@@ -13,7 +13,7 @@ namespace Vurst
         public string[] avatarHistory=Array.Empty<string>();
         public string[] collapsedSections=Array.Empty<string>();
         public AvatarFaceProfile[] avatarFaceProfiles=Array.Empty<AvatarFaceProfile>();
-        public int captureWidth=640,captureFps=30,sensingEdge=640,sensingFps=30,outputWidth=1920,renderFps=60,activeTab=0;
+        public int captureWidth=640,captureFps=30,sensingEdge=640,sensingFps=30,bodyFps=30,outputWidth=1920,renderFps=60,activeTab=0;
         public bool transparent=true,orthographic=false,preview=false,autoFov=true,mirror=false,inspectorVisible=true;
         public int bodyMode=-1; // -1 migrates the previous boolean setting.
         public bool head=true,gaze=true,blink=true,hands=true,body=false,bodyHeadNeck=true,smile=true,gazeInvertX=false,gazeInvertY=false;
@@ -39,7 +39,7 @@ namespace Vurst
             collapsedSections=sectionKeys.ToArray();
             avatarFaceProfiles=AvatarFaceProfile.Sanitize(avatarFaceProfiles);
             captureWidth=OneOf(captureWidth,640,320,640,1280,1920);captureFps=OneOf(captureFps,30,15,30,60);
-            sensingEdge=OneOf(sensingEdge,640,320,480,640,1280,0);sensingFps=OneOf(sensingFps,30,10,15,30,60);
+            sensingEdge=OneOf(sensingEdge,640,320,480,640,1280,0);sensingFps=OneOf(sensingFps,30,10,15,30,60);bodyFps=OneOf(bodyFps,sensingFps,10,15,30,60);
             outputWidth=OneOf(outputWidth,1920,960,1280,1920,2560);renderFps=OneOf(renderFps,60,30,60,120);
             activeTab=Mathf.Clamp(activeTab,0,5);
             bodyMode=bodyMode<0?(body?2:0):Mathf.Clamp(bodyMode,0,2);body=bodyMode!=0;
@@ -74,6 +74,7 @@ namespace Vurst
                 if(!File.Exists(path))return settings;
                 var info=new FileInfo(path);
                 if(info.Length>1024*1024)return settings;
+                settings.bodyFps=0; // Older settings inherit the previous single inference rate.
                 JsonUtility.FromJsonOverwrite(File.ReadAllText(path),settings);
                 if(settings.version!=1)return new StudioSettings();
                 // Unity may instantiate a missing nested serializable object. Use an explicit migration marker.

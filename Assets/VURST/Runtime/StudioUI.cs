@@ -114,7 +114,7 @@ namespace Vurst
         bool _syncingCamera;
         Toggle _headChannel,_bodyHeadNeck,_gazeChannel,_blinkChannel,_handChannel,_smileChannel,_gazeInvertX,_gazeInvertY;
         DropdownField _bodyModeChoice;
-        BodyTrackingMode _bodyModeAtStart;
+        bool _bodyStartQueued;
         BodyTrackingMode BodyMode=>(BodyTrackingMode)Mathf.Clamp(_bodyModeChoice?.index??0,0,2);
         Slider _gazeGainControl,_gazeDeadZoneControl,_smileGainControl;
         Label _smileBinding;
@@ -182,7 +182,7 @@ namespace Vurst
         CameraTopologyProbe _topology;
         bool _perfBaseline,_testCameraInstalled,_refreshAfterStop,_legacyDiscoveryNeeded;
         readonly FramePacingWindow _pacing=new();
-        double _nextSensingSubmit,_metricStart;
+        double _nextSensingSubmit,_nextBodySubmit,_metricStart;
         int _renderFrames,_capturedFrames;
         long _lastCaptured=-1,_lastResultIndex;
         double _captureCost;
@@ -198,7 +198,7 @@ namespace Vurst
         static readonly int[] SensingRates={10,15,30,60};
         static readonly int[] OutputWidths={960,1280,1920,2560};
         static readonly int[] OutputHeights={540,720,1080,1440};
-        SensingSession _sensing;
+        SensingSession _sensing,_bodySensing;
         System.Func<bool> _sensingAvailable;
         Toggle _trackingToggle;
         Label _trackingStatus;
@@ -295,7 +295,7 @@ namespace Vurst
             else if(_capture?.IsStopping??false)_cameraBadge.text="カメラ 停止中";
             if(_trackingHeaderButton!=null&&_trackingToggle!=null)
             {
-                bool active=_sensing?.Active??false,stopping=_sensing?.IsStopping??false;
+                bool active=_sensing?.Active??false,stopping=(_sensing?.IsStopping??false)||(!active&&(_bodySensing?.IsStopping??false));
                 bool cameraReady=_capture?.Active??false,available=_sensingAvailable?.Invoke()??false;
                 bool enabled=!_shutdownRequested&&!stopping&&(active||(cameraReady&&available));
                 SetCaptureIndicator(_trackingHeaderButton,_trackingBadge,"トラッキング",active,enabled);
@@ -935,24 +935,25 @@ namespace Vurst
             _contextTips.Attach(side,_sensingResolution,"推論画像の長辺の上限。小さくすると負荷は下がります。");
             var sensingRate=Choice(side,"推論FPS",new[]{"10","15","30","60"},2);_sensingRateChoice=sensingRate;
             sensingRate.RegisterValueChangedCallback(_=>{_sensingRate=SensingRates[sensingRate.index];_nextSensingSubmit=0;});
-            _sensing=new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge,_bodyModeAtStart!=BodyTrackingMode.Off));
-            _sensingAvailable=()=>SensingProvider.IsAvailable(_models)&&(BodyMode==BodyTrackingMode.Off||SensingProvider.BodyAvailable(_models));
+            _sensing=new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge));
+            _sensingAvailable=()=>SensingProvider.IsAvailable(_models);
+            _bodySensing=new SensingSession(()=>SensingProvider.CreateBody(_models,_sensingEdge));
             _bodyModeChoice=Choice(side,"ボディ",new[]{"OFF","上半身","全身"},0);_bodyModeChoice.name="body-mode";
             _bodyModeChoice.SetEnabled(SensingProvider.BodyAvailable(_models));
             _contextTips.Attach(side,_bodyModeChoice,"停止中に切り替えます。上半身は胴体と腕のみ。全身は脚も反映します。検出が途切れると腕は少し保持してAポーズへ戻ります。");
-            _bodyModeChoice.RegisterValueChangedCallback(_=>SyncCaptureHeader());
+            _bodyModeChoice.RegisterValueChangedCallback(_=>{RefreshBodyMode();SyncCaptureHeader();});
             _trackingToggle=new Toggle("トラッキング") { name="tracking-toggle" }; side.Add(_trackingToggle);
             _trackingStatus=new Label(_sensingAvailable()?"OFF":"モデル未導入") { name="tracking-status" };side.Add(_trackingStatus);
             _contextTips.Attach(side,_trackingToggle,"カメラをONにしてから有効にします。");
             _trackingToggle.RegisterValueChangedCallback(evt=>{
-                if(!evt.newValue){_sensing.Stop();_faceCorrespondence.ResetResponse();RefreshFaceCorrespondenceStatus();ClearTrackingPreview();RefreshCameraPreview(true);_trackingStatus.text="OFF";_sensingResolution.SetEnabled(true);_bodyModeChoice?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();return;}
-                _sensingEdge=SensingEdges[_sensingResolution.index];_bodyModeAtStart=BodyMode;
+                if(!evt.newValue){_sensing.Stop();StopBody();_faceCorrespondence.ResetResponse();RefreshFaceCorrespondenceStatus();ClearTrackingPreview();RefreshCameraPreview(true);_trackingStatus.text="OFF";_sensingResolution.SetEnabled(true);_bodyModeChoice?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();return;}
+                _sensingEdge=SensingEdges[_sensingResolution.index];
                 if(!_capture.Active||!_sensingAvailable()||!_sensing.TryStart()){
                     _trackingToggle.SetValueWithoutNotify(false);
                     _trackingStatus.text=!_sensingAvailable()?"モデル未導入":!_capture.Active?"カメラをONにしてください":"停止中";
                     SyncCaptureHeader();return;
                 }
-                _nextSensingSubmit=0;_lastResultIndex=0;_sensingResolution.SetEnabled(false);_bodyModeChoice.SetEnabled(false);
+                _nextSensingSubmit=0;_lastResultIndex=0;_sensingResolution.SetEnabled(false);RefreshBodyMode();
                 _trackingStatus.text=_sensing.Status;SyncCaptureHeader();
             });
             var channels=Section(tracking,"部位・平滑化");
@@ -1153,13 +1154,20 @@ namespace Vurst
             if(!_shutdownRequested){_shutdownRequested=true;Debug.Log("VURST_SHUTDOWN_REQUESTED");}
             return false;
         }
+        void StopBody(){_bodyStartQueued=false;_bodySensing?.Stop();}
+        void RefreshBodyMode()
+        {
+            if(BodyMode==BodyTrackingMode.Off||!(_sensing?.Active??false)){StopBody();return;}
+            if(_bodySensing==null||_bodySensing.Active||!SensingProvider.BodyAvailable(_models))return;
+            _bodyStartQueued=!_bodySensing.TryStart();_nextBodySubmit=0;
+        }
         void StopCaptureChannels()
         {
             // Klak's blit may leave its private buffer bound. Detach it before
             // disabling the sender, which queues native close and buffer destruction.
             try{if(_sender&&_sender.enabled){RenderTexture.active=null;_sender.enabled=false;}}catch(System.Exception e){Debug.LogWarning("Spout stop: "+e.GetType().Name);}
             try{if(_mic)_mic.StopCapture();}catch(System.Exception e){Debug.LogWarning("Microphone stop: "+e.GetType().Name);}
-            try{_sensing?.Stop();}catch(System.Exception e){Debug.LogWarning("Sensing stop: "+e.GetType().Name);}
+            try{_sensing?.Stop();StopBody();}catch(System.Exception e){Debug.LogWarning("Sensing stop: "+e.GetType().Name);}
             try{_capture?.Stop();}catch(System.Exception e){Debug.LogWarning("Camera stop: "+e.GetType().Name);}
             _cameraStartQueued=false;_captureToggle?.SetValueWithoutNotify(false);_trackingToggle?.SetValueWithoutNotify(false);
             _micToggle?.SetValueWithoutNotify(false);_spoutToggle?.SetValueWithoutNotify(false);
@@ -1195,7 +1203,7 @@ namespace Vurst
                 _spoutDrainDone=true;
             }
             bool cameraPending=_capture!=null&&(_capture.Active||_capture.IsStopping);
-            bool sensingPending=_sensing!=null&&(_sensing.Active||_sensing.IsStopping);
+            bool sensingPending=(_sensing!=null&&(_sensing.Active||_sensing.IsStopping))||(_bodySensing!=null&&(_bodySensing.Active||_bodySensing.IsStopping));
             bool micPending=_mic&&_mic.Active;
             bool spoutPending=!_spoutDrainDone||(_sender&&_sender.enabled);
             if(Time.frameCount>=_shutdownFrame+2&&!cameraPending&&!sensingPending&&!micPending&&!spoutPending)
@@ -1364,7 +1372,7 @@ namespace Vurst
         }
         internal void InstallTestSensing(SensingSession session,System.Func<bool> available)
         {
-            _sensing?.Dispose();_sensing=session??new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge,_bodyModeAtStart!=BodyTrackingMode.Off));
+            StopBody();_sensing?.Dispose();_sensing=session??new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge));
             _sensingAvailable=available??(()=>SensingProvider.IsAvailable(_models));
             _trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);_bodyModeChoice?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();
         }
@@ -1460,6 +1468,7 @@ namespace Vurst
             _appInfo?.Close();_appInfo=null;
             _contextTips?.Dispose();_contextTips=null;
             _sensing?.Dispose();
+            _bodySensing?.Dispose();_bodySensing=null;
             _sensing=null;
             if(_trackingWasActive&&_avatar&&_mic){_avatar.ApplyFace(default,_mic.Active);_avatar.ApplyHands(null);_avatar.ApplyBody(null,_calibration,0,25,BodyTrackingMode.Off);}
             _trackingWasActive=false;
@@ -1526,28 +1535,35 @@ namespace Vurst
             {
                 if(!trackingActive)
                 {
-                    _trackingStatus.text=_sensing.Status;_trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);_bodyModeChoice?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();
+                    StopBody();_trackingStatus.text=_sensing.Status;_trackingToggle.SetValueWithoutNotify(false);_sensingResolution.SetEnabled(true);_bodyModeChoice?.SetEnabled(SensingProvider.BodyAvailable(_models));SyncCaptureHeader();
                 }
-                else if(now>=_nextSensingSubmit)
+                else
                 {
-                    _nextSensingSubmit=now+1.0/_sensingRate;
+                    if(_bodyStartQueued&&!_bodySensing.IsStopping)RefreshBodyMode();
+                    bool faceDue=now>=_nextSensingSubmit;
+                    bool bodyDue=(_bodySensing?.Active??false)&&now>=_nextBodySubmit;
+                    if(faceDue||bodyDue){
                     var submit=FramePacingWindow.Stamp();
-                    _sensing.Submit(ProcessInput(_capture.LatestFrame));
+                    var input=ProcessInput(_capture.LatestFrame);
+                    if(faceDue){_nextSensingSubmit=now+1.0/_sensingRate;_sensing.Submit(input);}
+                    if(bodyDue){_nextBodySubmit=now+1.0/System.Math.Min(15,_sensingRate);_bodySensing.Submit(input);}
                     _pacing.Tracking(FramePacingWindow.Elapsed(submit));
+                    }
                 }
             }
             var sample=_sensing?.Latest;
             if(trackingActive||_trackingWasActive)
             {
                 var poseStart=FramePacingWindow.Stamp();
-                if(!trackingActive||sample==null||now-sample.Frame.TimestampSeconds>.75||sample.Frame.TimestampSeconds<_cropChangedAt)sample=null;
+                sample=trackingActive?SensingSample.Fresh(sample,now,_cropChangedAt):null;
+                var bodySample=trackingActive?SensingSample.Fresh(_bodySensing?.Latest,now,_cropChangedAt):null;
                 var target=_faceCorrespondence.Apply(FacePose.From(sample,_calibration),sample);
                 target=target.WithChannels(_headChannel.value,_gazeChannel.value,_blinkChannel.value,_smileChannel.value,_smileGain);
                 if(sample?.Frame.HasFace==true)target=target.StabilizeOrientation(_smoothedFace,TrackingTuning.Stability(_trackingTuning.head),TrackingTuning.Stability(_trackingTuning.gaze),_headChannel.value,_gazeChannel.value);
                 float dt=sample==null?0:Time.unscaledDeltaTime;
                 _smoothedFace=FacePose.Blend(_smoothedFace,target,
                     TrackingTuning.Blend(_trackingTuning.head,dt),TrackingTuning.Blend(_trackingTuning.gaze,dt),TrackingTuning.Blend(_trackingTuning.expression,dt));
-                _avatar.ApplyBody(sample,_calibration,Time.unscaledDeltaTime,25,trackingActive?BodyMode:BodyTrackingMode.Off,_bodyHeadNeck.value,.7f,_trackingTuning);
+                _avatar.ApplyBody(bodySample,_calibration,Time.unscaledDeltaTime,25,trackingActive&&(_bodySensing?.Active??false)?BodyMode:BodyTrackingMode.Off,_bodyHeadNeck.value,.7f,_trackingTuning);
                 _avatar.ApplyFace(_smoothedFace,_mic.Active,trackingActive&&BodyMode!=BodyTrackingMode.Off&&sample?.Frame.HasFace==true&&_headChannel.value,TrackingTuning.Response(_trackingTuning.head));
                 _avatar.ApplyHands(_handChannel.value?sample:null,Time.unscaledDeltaTime,TrackingTuning.Response(_trackingTuning.fingers),TrackingTuning.Stability(_trackingTuning.fingers));
                 _pacing.Tracking(FramePacingWindow.Elapsed(poseStart));
@@ -1556,7 +1572,7 @@ namespace Vurst
             // the applied avatar pose always share the current result rather than a newer image.
             if(WantsTrackingPreview&&trackingActive&&_capture?.LatestFrame!=null&&now-_capture.LatestFrame.TimestampSeconds<=1)
             {
-                if(!TryShowTrackingPreview(sample,_smoothedFace,now)&&_shownTrackingSample==null)RefreshCameraPreview();
+                if(!TryShowTrackingPreview(SensingSample.ForPreview(sample,SensingSample.Fresh(_bodySensing?.Latest,now,_cropChangedAt)),_smoothedFace,now)&&_shownTrackingSample==null)RefreshCameraPreview();
             }
             else if(_shownTrackingSample!=null){ClearTrackingPreview();RefreshCameraPreview(true);}
             if(WantsFaceCorrespondence){
@@ -1580,7 +1596,7 @@ namespace Vurst
                 _cameraProvider.style.display=string.IsNullOrEmpty(_cameraProvider.text)?DisplayStyle.None:DisplayStyle.Flex;
                 UpdateCameraIntrinsics();
 
-                if(trackingActive)_trackingStatus.text=_sensing.Status;
+                if(trackingActive)_trackingStatus.text=_sensing.Status+(BodyMode!=BodyTrackingMode.Off?" / Body: "+_bodySensing.Status:"");
                 _metricStart=now;_renderFrames=0;_capturedFrames=0;_captureCost=0;_lastResultIndex=index;
             }
             if (_mic.Active || (_micWasActive&&!trackingActive)) _avatar.SetMouth(_mic.Weight);

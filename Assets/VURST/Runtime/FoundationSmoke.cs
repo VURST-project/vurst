@@ -116,6 +116,10 @@ namespace Vurst
             if(!ValidateTrackingHeader(studio,root)){Fail("Tracking header dependency or state synchronization failed.");yield break;}
             Debug.Log("VURST_TRACKING_HEADER_PASS: default off, camera/model dependency, inspector and header sync, stop fence, camera off");
             if(!SensingShutdownValidation.ValidateSynthetic()){Fail("Nonblocking sensing shutdown fence failed.");yield break;}
+            if(!SplitSensingValidation.Validate()){Fail("Independent sensing session test failed.");yield break;}
+            var splitArgs=System.Environment.GetCommandLineArgs();
+            int splitIndex=System.Array.IndexOf(splitArgs,"-vurst-split-fixture");
+            if(splitIndex>=0 && (splitIndex+1>=splitArgs.Length||!SplitSensingValidation.ValidateNative(splitArgs[splitIndex+1]))){Fail("Independent native sensing fixture failed.");yield break;}
             Debug.Log("VURST_SENSING_SHUTDOWN_PASS: nonblocking stop, stale result rejected, native close fence");
 
             if(!ValidateSettings(studio,sender,mic))

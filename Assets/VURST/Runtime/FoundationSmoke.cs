@@ -67,6 +67,50 @@ namespace Vurst
             if(badge.ClassListContains("live")||caption.text!="Camera OFF"||badge.enabledSelf)
             {Fail("Off capture indicator failed.");yield break;}
             Debug.Log("VURST_HEADER_INSPECTOR_PASS: collapse and live indicator states");
+            var appInfo=root.Q<Button>("app-info-button");
+            var infoDialog=root.Q<VisualElement>("app-info-dialog");
+            if(Application.productName!="VURST"||root.Q<Label>("brand")?.text!="VURST"||
+                appInfo==null||appInfo.text!=$"v{Application.version} · MIT"||
+                infoDialog==null||infoDialog.style.display.value!=DisplayStyle.None)
+            {Fail("Application name/version/license footer missing.");yield break;}
+            appInfo.Focus();yield return null;
+            using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=appInfo;appInfo.SendEvent(submit);}
+            for(int i=0;i<3;i++)yield return new WaitForEndOfFrame();
+            var noticeText=root.Q<Label>("app-info-notices")?.text??"";
+            if(infoDialog.style.display.value!=DisplayStyle.Flex||
+                !noticeText.Contains("Copyright (c) 2027 NakaKoma and VURST Project contributors")||
+                !noticeText.Contains("Third-party software")||!noticeText.Contains("LINE Seed JP"))
+            {Fail("Bundled MIT or third-party notices missing.");yield break;}
+            var closeInfo=root.Q<Button>("app-info-close");
+            closeInfo.Focus();
+            using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=closeInfo;closeInfo.SendEvent(submit);}
+            if(infoDialog.style.display.value!=DisplayStyle.None||!appInfo.enabledInHierarchy)
+            {Fail("Application information could not close.");yield break;}
+            Debug.Log($"VURST_APP_INFO_PASS: {Application.productName} {Application.version}, notices, development={Debug.isDebugBuild}");
+            // Verify one logical UI unit per target pixel, with consistent fixed control sizes.
+            var scalePanel=ui.panelSettings;
+            if(scalePanel.scaleMode!=PanelScaleMode.ConstantPixelSize||Mathf.Abs(scalePanel.scale-1)>.001f)
+            {Fail("UI panel still scales by resolution.");yield break;}
+            var priorScaleTarget=scalePanel.targetTexture;
+            foreach(var size in new[]{new Vector2Int(960,720),new Vector2Int(1460,600),new Vector2Int(1920,1080)})
+            {
+                var displayTarget=new RenderTexture(size.x,size.y,24,RenderTextureFormat.ARGB32);displayTarget.Create();
+                scalePanel.targetTexture=displayTarget;
+                try{
+                    for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
+                    var footer=root.Q<VisualElement>("studio-footer");
+                    var header=root.Q<VisualElement>("brand-group").parent;
+                    if(Mathf.Abs(root.worldBound.width-size.x)>2||Mathf.Abs(root.worldBound.height-size.y)>2||
+                        Mathf.Abs(header.worldBound.height-39)>1||Mathf.Abs(inspector.worldBound.width-345)>1||
+                        Mathf.Abs(footer.worldBound.height-24)>1||appInfo.worldBound.xMax>footer.worldBound.xMax)
+                    {Fail($"Fixed UI scale/layout mismatch at {size}: {root.worldBound}, header {header.worldBound}, inspector {inspector.worldBound}, footer {footer.worldBound}");yield break;}
+                }finally{
+                    scalePanel.targetTexture=priorScaleTarget;displayTarget.Release();Destroy(displayTarget);
+                }
+            }
+            for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
+            Debug.Log("VURST_FIXED_UI_SCALE_PASS: 960x720, 1460x600, 1920x1080, same header/inspector/footer dimensions");
+
             if(!ValidateCameraRestart(studio,root)){Fail("Camera header restart state did not recover.");yield break;}
             Debug.Log("VURST_CAMERA_RESTART_PASS: header ON/OFF/ON, queued cancellation and stop fence");
             if(!ValidateTrackingHeader(studio,root)){Fail("Tracking header dependency or state synchronization failed.");yield break;}

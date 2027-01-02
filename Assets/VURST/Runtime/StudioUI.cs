@@ -91,6 +91,7 @@ namespace Vurst
             return false;
         }
         void HandleEditorKeys(KeyDownEvent e){
+            if(_appInfo?.Visible==true){if(e.keyCode==KeyCode.Escape){_appInfo.Close();e.StopPropagation();}return;}
             if(_shutdownRequested||TextEditing(e.target as VisualElement))return;
             if(e.ctrlKey&&!e.altKey&&(e.keyCode==KeyCode.Z||e.keyCode==KeyCode.Y)){
                 if(UndoEdit(e.keyCode==KeyCode.Y||e.shiftKey)){e.StopPropagation();}
@@ -105,6 +106,7 @@ namespace Vurst
 
             }
         }
+        AppInformationView _appInfo;
         FloatField[] _virtualPosition,_virtualRotation;
         DropdownField _projection;
         Slider _fov;
@@ -842,7 +844,7 @@ namespace Vurst
             var brandGroup=new VisualElement{name="brand-group"};brandGroup.AddToClassList("brand-group");
             var brandIcon=new VurstBrandMark();
             brandGroup.Add(brandIcon);
-            var brand=new Label("VURST"){name="brand"};var bold=Resources.Load<Font>("VurstUI/LINESeedJP-Bold");
+            var brand=new Label(Application.productName){name="brand"};var bold=Resources.Load<Font>("VurstUI/LINESeedJP-Bold");
             if(bold)brand.style.unityFontDefinition=FontDefinition.FromFont(bold);brandGroup.Add(brand);header.Add(brandGroup);
             var spacer=new VisualElement();spacer.style.flexGrow=1;header.Add(spacer);
             _cameraHeaderButton=CaptureHeader("header-camera-toggle","カメラ",ToggleCameraFromHeader,out _cameraBadge);
@@ -1053,8 +1055,10 @@ namespace Vurst
                 SyncDiagnostics();
                 if(!evt.newValue){if(_cropEditing)SetCropEditing(false);_cameraDebugImage.image=null;_cameraDebug.Clear();} else RefreshCameraPreview(true);
             });
+            var footer=new VisualElement{name="studio-footer"};footer.AddToClassList("studio-footer");
             _status = new Label("VRM未読込") { name = "status" };
-            root.Add(_status);
+            footer.Add(_status);root.Add(footer);
+            _appInfo=new AppInformationView(root,footer);
             RestoreSettings(initial);
             RefreshCameras();SyncCaptureHeader();
             _lastSettingsJson=StudioSettingsStore.Encode(SnapshotSettings());
@@ -1453,6 +1457,7 @@ namespace Vurst
             _cameraDebug?.Dispose();_cameraDebug=null;
             if(_comparisonImage!=null)_comparisonImage.image=null;
             _crop.ClearCache();_inputAdjustment.Clear();_physicalViewport?.Dispose();_physicalViewport=null;
+            _appInfo?.Close();_appInfo=null;
             _contextTips?.Dispose();_contextTips=null;
             _sensing?.Dispose();
             _sensing=null;

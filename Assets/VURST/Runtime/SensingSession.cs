@@ -113,7 +113,7 @@ namespace Vurst
                     }
                     if(input==null)continue;
                     var timer=System.Diagnostics.Stopwatch.StartNew();
-                    if(!service.TryProcess(input,out var frame)||frame==null)continue;
+                    if(!service.TryProcess(input,out var frame)||frame==null||frame.Sequence!=input.Sequence||frame.TimestampSeconds!=input.TimestampSeconds)continue;
                     double inferenceMs=timer.Elapsed.TotalMilliseconds;
                     float aspect=(input.RotationDegrees==90||input.RotationDegrees==270)
                         ? (float)input.Height/input.Width : (float)input.Width/input.Height;
@@ -121,7 +121,7 @@ namespace Vurst
                     {
                         if(!_active)break;
                         _latest=new SensingSample(frame,aspect,inferenceMs,++_resultIndex,input);
-                        _status=$"Face: {(frame.HasFace ? "yes" : "no")} / Hands: {frame.Hands.Count} / Pose: {(frame.HasBody ? "yes" : "no")}";
+                        _status=service.Descriptor.Capability=="sensing.body"?$"Pose: {(frame.HasBody ? "yes" : "no")}":$"Face: {(frame.HasFace ? "yes" : "no")} / Hands: {frame.Hands.Count}";
                     }
                 }
             }

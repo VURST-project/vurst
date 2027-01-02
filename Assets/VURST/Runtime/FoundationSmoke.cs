@@ -1259,7 +1259,7 @@ namespace Vurst
             {
                 var settings=new StudioSettings{
                     avatarPath="fixture.vrm",cameraId="fixture-camera",captureWidth=1280,captureFps=60,
-                    sensingEdge=480,sensingFps=15,outputWidth=1280,renderFps=120,activeTab=2,
+                    sensingEdge=480,sensingFps=15,bodyFps=10,outputWidth=1280,renderFps=120,activeTab=2,
                     transparent=false,orthographic=true,preview=true,autoFov=false,mirror=true,inspectorVisible=false,
                     head=false,gaze=false,blink=false,hands=false,background=new Color(.2f,.4f,.6f,1),
                     virtualFocus=new Vector3(.3f,1.4f,.2f),virtualAngles=new Vector3(15,45,5),virtualDistance=2.4f,virtualFov=48,

@@ -34,7 +34,7 @@ if($Disable) {
         } else { Copy-Item -LiteralPath $file -Destination $target }
     }
     $data.dependencies | Add-Member -Force NoteProperty 'com.github.homuler.mediapipe' 'file:../ThirdPartyCache/com.github.homuler.mediapipe-0.16.3.tgz'
-    $data.dependencies | Add-Member -Force NoteProperty 'com.vurst.service-sensing' 'https://github.com/VURST-project/service-sensing.git#174402d48a9b71730946fefcebc045b553d56e9d'
+    $data.dependencies | Add-Member -Force NoteProperty 'com.vurst.service-sensing' 'https://github.com/VURST-project/service-sensing.git#4b89ce99b98e99adaa5f97b71729be44cd16a5d1'
     $data.dependencies | Add-Member -Force NoteProperty 'com.unity.modules.assetbundle' '1.0.0'
 }
 $data | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifest -Encoding UTF8

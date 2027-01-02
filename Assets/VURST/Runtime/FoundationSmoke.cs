@@ -1283,6 +1283,8 @@ namespace Vurst
                 var partial=StudioSettingsStore.Load(testPath);
                 System.IO.File.WriteAllText(testPath,"{\"version\":1,\"smoothing\":5,\"poseStability\":1}");
                 var legacy=StudioSettingsStore.Load(testPath).trackingTuning;
+                System.IO.File.WriteAllText(testPath,"{\"version\":1,\"sensingFps\":15}");
+                if(StudioSettingsStore.Load(testPath).bodyFps!=15)return false;
                 if(legacy==null||legacy.head!=0||legacy.legs!=0||legacy.gaze!=0)return false;
                 if(partial.captureWidth!=640||partial.activeTab!=5||partial.micGain!=1||partial.outputWidth!=1920)return false;
                 return true;

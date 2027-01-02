@@ -155,6 +155,10 @@ namespace Vurst
             if(!ValidateTrackingHeader(studio,root)){Fail("Tracking header dependency or state synchronization failed.");yield break;}
             Debug.Log("VURST_TRACKING_HEADER_PASS: default off, camera/model dependency, inspector and header sync, stop fence, camera off");
             if(!SensingShutdownValidation.ValidateSynthetic()){Fail("Nonblocking sensing shutdown fence failed.");yield break;}
+            if(!SplitSensingValidation.Validate()){Fail("Independent sensing session test failed.");yield break;}
+            var splitArgs=System.Environment.GetCommandLineArgs();
+            int splitIndex=System.Array.IndexOf(splitArgs,"-vurst-split-fixture");
+            if(splitIndex>=0 && (splitIndex+1>=splitArgs.Length||!SplitSensingValidation.ValidateNative(splitArgs[splitIndex+1]))){Fail("Independent native sensing fixture failed.");yield break;}
             Debug.Log("VURST_SENSING_SHUTDOWN_PASS: nonblocking stop, stale result rejected, native close fence");
 
             if(!ValidateSettings(studio,sender,mic))
@@ -1299,7 +1303,7 @@ namespace Vurst
             {
                 var settings=new StudioSettings{
                     avatarPath="fixture.vrm",cameraId="fixture-camera",captureWidth=1280,captureFps=60,
-                    sensingEdge=480,sensingFps=15,outputWidth=1280,renderFps=120,activeTab=2,
+                    sensingEdge=480,sensingFps=15,bodyFps=10,outputWidth=1280,renderFps=120,activeTab=2,
                     transparent=false,orthographic=true,preview=true,autoFov=false,mirror=true,inspectorVisible=false,inspectorWidth=423,
                     head=false,gaze=false,blink=false,hands=false,background=new Color(.2f,.4f,.6f,1),
                     virtualFocus=new Vector3(.3f,1.4f,.2f),virtualAngles=new Vector3(15,45,5),virtualDistance=2.4f,virtualFov=48,
@@ -1323,6 +1327,8 @@ namespace Vurst
                 var partial=StudioSettingsStore.Load(testPath);
                 System.IO.File.WriteAllText(testPath,"{\"version\":1,\"smoothing\":5,\"poseStability\":1}");
                 var legacy=StudioSettingsStore.Load(testPath).trackingTuning;
+                System.IO.File.WriteAllText(testPath,"{\"version\":1,\"sensingFps\":15}");
+                if(StudioSettingsStore.Load(testPath).bodyFps!=15)return false;
                 if(legacy==null||legacy.head!=0||legacy.legs!=0||legacy.gaze!=0)return false;
                 if(partial.captureWidth!=640||partial.activeTab!=5||partial.micGain!=1||partial.outputWidth!=1920||partial.inspectorWidth!=345)return false;
                 return true;

@@ -20,7 +20,10 @@ namespace Vurst
         Label _status, _meter, _renderMetric, _cameraBadge, _trackingBadge, _micBadge, _spoutBadge, _calibrationState;
         Button _cameraHeaderButton,_trackingHeaderButton,_micHeaderButton,_spoutHeaderButton,_inspectorToggle;
         Toggle _micToggle,_spoutToggle;
-        VisualElement _inspector,_keyRoot;
+        VisualElement _inspector,_inspectorSplitter,_workspaceBody,_keyRoot;
+        float _inspectorWidth=345;
+        int _resizePointer=-1;
+        float _resizeOriginX,_resizeOriginWidth;
         bool _inspectorVisible=true,_shutdownRequested,_quitReady,_quitInterceptEnabled,_spoutDrainDone;
         int _shutdownFrame;
         bool _shutdownStarted,_spoutFencePending;
@@ -269,7 +272,41 @@ namespace Vurst
             _inspectorVisible=show;
             if(_inspector!=null)_inspector.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
             if(_inspectorToggle!=null){_inspectorToggle.EnableInClassList("selected",show);_inspectorToggle.tooltip=show?"Inspectorを隠す":"Inspectorを表示";}
-            if(!show)_contextTips?.Hide();
+            if(_inspectorSplitter!=null)_inspectorSplitter.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
+            if(!show){CancelInspectorResize();_contextTips?.Hide();}
+        }
+        internal void SetInspectorWidth(float width)
+        {
+            _inspectorWidth=float.IsFinite(width)?Mathf.Clamp(width,300,540):345;
+            ApplyInspectorWidth();
+        }
+        void ApplyInspectorWidth()
+        {
+            if(_inspector==null)return;
+            float bodyWidth=_workspaceBody?.resolvedStyle.width??0;
+            float available=float.IsFinite(bodyWidth)&&bodyWidth>0?Mathf.Max(300,bodyWidth-330):540;
+            _inspector.style.width=Mathf.Min(_inspectorWidth,available);
+        }
+        void CancelInspectorResize()
+        {
+            if(_resizePointer<0)return;
+            int pointer=_resizePointer;_resizePointer=-1;
+            if(_inspectorSplitter?.HasPointerCapture(pointer)==true)_inspectorSplitter.ReleasePointer(pointer);
+            _inspectorSplitter?.RemoveFromClassList("resizing");
+        }
+        void BindInspectorResize(VisualElement splitter)
+        {
+            splitter.RegisterCallback<PointerDownEvent>(evt=>{
+                if(evt.button!=0||_resizePointer>=0)return;
+                _resizePointer=evt.pointerId;_resizeOriginX=evt.position.x;_resizeOriginWidth=_inspector.resolvedStyle.width;
+                splitter.CapturePointer(evt.pointerId);splitter.AddToClassList("resizing");_contextTips?.Hide();evt.StopPropagation();
+            });
+            splitter.RegisterCallback<PointerMoveEvent>(evt=>{
+                if(evt.pointerId!=_resizePointer)return;
+                SetInspectorWidth(_resizeOriginWidth+_resizeOriginX-evt.position.x);evt.StopPropagation();
+            });
+            splitter.RegisterCallback<PointerUpEvent>(evt=>{if(evt.pointerId==_resizePointer){CancelInspectorResize();evt.StopPropagation();}});
+            splitter.RegisterCallback<PointerCaptureOutEvent>(evt=>{if(evt.pointerId==_resizePointer){_resizePointer=-1;splitter.RemoveFromClassList("resizing");}});
         }
         Button CaptureHeader(string name,string title,System.Action action,out Label caption)
         {
@@ -846,15 +883,15 @@ namespace Vurst
             brandGroup.Add(brandIcon);
             var brand=new Label(Application.productName){name="brand"};var bold=Resources.Load<Font>("VurstUI/LINESeedJP-Bold");
             if(bold)brand.style.unityFontDefinition=FontDefinition.FromFont(bold);brandGroup.Add(brand);header.Add(brandGroup);
-            var spacer=new VisualElement();spacer.style.flexGrow=1;header.Add(spacer);
+            var tabs=new VisualElement{name="studio-tabs"};tabs.AddToClassList("tabs");header.Add(tabs);
+            var spacer=new VisualElement();spacer.style.flexGrow=1;spacer.style.minWidth=0;header.Add(spacer);
             _cameraHeaderButton=CaptureHeader("header-camera-toggle","カメラ",ToggleCameraFromHeader,out _cameraBadge);
             _trackingHeaderButton=CaptureHeader("header-tracking-toggle","トラッキング",ToggleTrackingFromHeader,out _trackingBadge);
             _micHeaderButton=CaptureHeader("header-mic-toggle","マイク",()=>ToggleFromHeader(_micToggle),out _micBadge);
             _spoutHeaderButton=CaptureHeader("header-spout-toggle","Spout",()=>ToggleFromHeader(_spoutToggle),out _spoutBadge);
             header.Add(_cameraHeaderButton);header.Add(_trackingHeaderButton);header.Add(_micHeaderButton);header.Add(_spoutHeaderButton);
             root.Add(header);
-            var tabs=new VisualElement();tabs.AddToClassList("tabs");root.Add(tabs);
-            var body = new VisualElement(); body.AddToClassList("body"); root.Add(body);
+            var body = new VisualElement{name="studio-body"};_workspaceBody=body; body.AddToClassList("body"); root.Add(body);
             var preview = new VisualElement(); preview.AddToClassList("preview"); body.Add(preview);
             var viewport=new VisualElement();_virtualViewport=viewport;viewport.AddToClassList("viewport");preview.Add(viewport);
             var image = new Image { image = _output, scaleMode = ScaleMode.ScaleToFit, pickingMode=PickingMode.Ignore }; image.AddToClassList("frame"); viewport.Add(image);
@@ -862,17 +899,26 @@ namespace Vurst
             BindGizmo(viewport);
             _physicalViewport=new PhysicalCameraViewport(_camera,_avatar,_calibration,()=>_calibration.SideOffsetCm,ApplyCalibrationPlacement,BeginEdit,EndEdit);
             preview.Add(_physicalViewport.Element);
+            var splitter=new VisualElement{name="inspector-resize-handle",tooltip="Inspector の幅をドラッグで調整"};
+            _inspectorSplitter=splitter;splitter.AddToClassList("inspector-resize-handle");body.Add(splitter);
             var inspector=new VisualElement(){name="studio-inspector"};_inspector=inspector;inspector.AddToClassList("inspector");body.Add(inspector);
+            BindInspectorResize(splitter);body.RegisterCallback<GeometryChangedEvent>(_=>ApplyInspectorWidth());
+            header.RegisterCallback<GeometryChangedEvent>(evt=>{
+                header.EnableInClassList("compact-header",evt.newRect.width<1210);
+                header.EnableInClassList("tight-header",evt.newRect.width<890);
+            });
             var scene=Page(inspector,tabs,"シーン","ic_media_video-camera_01",0);
             var avatar=Page(inspector,tabs,"アバター","ic_social_user_01",1);
             var tracking=Page(inspector,tabs,"トラッキング","ic_system_eye_01",2);
             var calibration=Page(inspector,tabs,"校正","ic_system_settings-slider",3);
             var audio=Page(inspector,tabs,"音声","ic_media_microphone_01",4);
             var outputPage=Page(inspector,tabs,"出力","ic_system_import_01",5);
-            var tabSpacer=new VisualElement();tabSpacer.style.flexGrow=1;tabs.Add(tabSpacer);
-            _renderMetric=new Label("0 FPS");_renderMetric.AddToClassList("metric");tabs.Add(_renderMetric);
-            _inspectorToggle=IconButton("ic_system_settings-slider","Inspectorを表示",()=>SetInspectorVisible(!_inspectorVisible));
-            _inspectorToggle.name="inspector-toggle";_inspectorToggle.AddToClassList("inspector-toggle");tabs.Add(_inspectorToggle);
+            _renderMetric=new Label("0 FPS"){name="render-metric",pickingMode=PickingMode.Ignore};_renderMetric.AddToClassList("metric");preview.Add(_renderMetric);
+            _inspectorToggle=new Button(()=>SetInspectorVisible(!_inspectorVisible)){name="inspector-toggle",tooltip="Inspectorを表示"};
+            _inspectorToggle.AddToClassList("icon-button");_inspectorToggle.AddToClassList("inspector-toggle");
+            var inspectorGlyph=new VisualElement{pickingMode=PickingMode.Ignore};inspectorGlyph.AddToClassList("inspector-symbol");
+            var inspectorGlyphPane=new VisualElement{pickingMode=PickingMode.Ignore};inspectorGlyphPane.AddToClassList("inspector-symbol-pane");inspectorGlyph.Add(inspectorGlyphPane);
+            _inspectorToggle.Add(inspectorGlyph);header.Add(_inspectorToggle);
             var side=Section(avatar,"VRM");
             var vrmHeader=side.parent.Q("section-actions");
             _load=new Button(ChooseAvatar){name="vrm-file-picker",text="+",tooltip="VRMを追加して読み込む"};
@@ -1055,10 +1101,9 @@ namespace Vurst
                 SyncDiagnostics();
                 if(!evt.newValue){if(_cropEditing)SetCropEditing(false);_cameraDebugImage.image=null;_cameraDebug.Clear();} else RefreshCameraPreview(true);
             });
-            var footer=new VisualElement{name="studio-footer"};footer.AddToClassList("studio-footer");
-            _status = new Label("VRM未読込") { name = "status" };
-            footer.Add(_status);root.Add(footer);
-            _appInfo=new AppInformationView(root,footer);
+            _status = new Label("VRM未読込") { name = "status",pickingMode=PickingMode.Ignore };
+            preview.Add(_status);
+            _appInfo=new AppInformationView(root,header,body,()=>_inspectorWidth,SetInspectorWidth);
             RestoreSettings(initial);
             RefreshCameras();SyncCaptureHeader();
             _lastSettingsJson=StudioSettingsStore.Encode(SnapshotSettings());
@@ -1081,7 +1126,7 @@ namespace Vurst
                 avatarPath=_loadedAvatarPath,avatarHistory=(string[])_avatarHistory.Clone(),avatarFaceProfiles=_faceCorrespondence.Snapshot(),cameraId=_preferredDeviceId,
                 captureWidth=CameraWidths[_cameraResolution.index],captureFps=CameraRates[_cameraRate.index],
                 sensingEdge=SensingEdges[_sensingResolution.index],sensingFps=SensingRates[_sensingRateChoice.index],
-                outputWidth=OutputWidths[_outputResolution.index],renderFps=Application.targetFrameRate,activeTab=_activeTab,inspectorVisible=_inspectorVisible,collapsedSections=_collapsedSections.OrderBy(x=>x).ToArray(),
+                outputWidth=OutputWidths[_outputResolution.index],renderFps=Application.targetFrameRate,activeTab=_activeTab,inspectorVisible=_inspectorVisible,inspectorWidth=_inspectorWidth,collapsedSections=_collapsedSections.OrderBy(x=>x).ToArray(),
                 transparent=_transparent.value,background=_background,
                 virtualFocus=_camera.Focus,virtualAngles=new Vector3(_camera.Pitch,_camera.Yaw,_camera.Roll),
                 virtualDistance=_camera.Distance,virtualFov=_camera.Fov,orthographic=_camera.Orthographic,
@@ -1135,7 +1180,7 @@ namespace Vurst
             _legResponse.SetValueWithoutNotify(Mathf.RoundToInt(_trackingTuning.legs*100));
             _mic.Gain=settings.micGain;_micGainControl.SetValueWithoutNotify(settings.micGain);
             _cameraDebugToggle.SetValueWithoutNotify(settings.preview);
-            SelectTab(settings.activeTab);SetInspectorVisible(settings.inspectorVisible);SyncDiagnostics();_undo.Clear();_redo.Clear();_editStart=null;
+            SelectTab(settings.activeTab);SetInspectorWidth(settings.inspectorWidth);SetInspectorVisible(settings.inspectorVisible);SyncDiagnostics();_undo.Clear();_redo.Clear();_editStart=null;
         }
         void FlushSettings()
         {

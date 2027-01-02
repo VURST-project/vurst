@@ -17,6 +17,7 @@ namespace Vurst
         public bool transparent=true,orthographic=false,preview=false,autoFov=true,mirror=false,inspectorVisible=true;
         public int bodyMode=-1; // -1 migrates the previous boolean setting.
         public bool head=true,gaze=true,blink=true,hands=true,body=false,bodyHeadNeck=true,smile=true,gazeInvertX=false,gazeInvertY=false;
+        public float inspectorWidth=345;
         public float gazeGain=.65f,gazeDeadZone=.04f,smileGain=1,poseStability=.7f;
         public int trackingTuningVersion;
         public TrackingTuning trackingTuning;
@@ -41,7 +42,7 @@ namespace Vurst
             captureWidth=OneOf(captureWidth,640,320,640,1280,1920);captureFps=OneOf(captureFps,30,15,30,60);
             sensingEdge=OneOf(sensingEdge,640,320,480,640,1280,0);sensingFps=OneOf(sensingFps,30,10,15,30,60);
             outputWidth=OneOf(outputWidth,1920,960,1280,1920,2560);renderFps=OneOf(renderFps,60,30,60,120);
-            activeTab=Mathf.Clamp(activeTab,0,5);
+            activeTab=Mathf.Clamp(activeTab,0,5);inspectorWidth=Valid(inspectorWidth,345,300,540);
             bodyMode=bodyMode<0?(body?2:0):Mathf.Clamp(bodyMode,0,2);body=bodyMode!=0;
             virtualFocus=new Vector3(Valid(virtualFocus.x,0,-100,100),Valid(virtualFocus.y,.92f,-100,100),Valid(virtualFocus.z,0,-100,100));
             virtualAngles=new Vector3(Valid(virtualAngles.x,0,-89,89),Valid(virtualAngles.y,180,-180,180),Valid(virtualAngles.z,0,-180,180));

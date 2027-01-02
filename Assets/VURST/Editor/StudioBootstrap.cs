@@ -48,7 +48,7 @@ namespace Vurst.Editor
             sender.keepAlpha = true; sender.spoutName = "VURST"; sender.enabled = false; senderObject.SetActive(true);
             var panel = ScriptableObject.CreateInstance<PanelSettings>();
             panel.themeStyleSheet = AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(Root + "/UI/Studio.tss");
-            panel.scaleMode = PanelScaleMode.ScaleWithScreenSize; panel.referenceResolution = new Vector2Int(1280,720);
+            panel.scaleMode = PanelScaleMode.ConstantPixelSize; panel.scale = 1;
             AssetDatabase.CreateAsset(panel, Root + "/Settings/StudioPanel.asset");
             var ui = new GameObject("Studio UI"); ui.SetActive(false);
             ui.AddComponent<UIDocument>().panelSettings = panel;
@@ -96,12 +96,18 @@ namespace Vurst.Editor
             var args=Environment.GetCommandLineArgs();
             int index=Array.IndexOf(args,"-vurst-build-path");
             if(index>=0&&index+1<args.Length)output=args[index+1];
+            PlayerSettings.productName = "VURST";
+            var options=Array.IndexOf(args,"-vurst-development-build")>=0?BuildOptions.Development:BuildOptions.None;
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
                 scenes = new[] { Scene }, locationPathName = output,
-                target = BuildTarget.StandaloneWindows64, options = BuildOptions.Development
+                target = BuildTarget.StandaloneWindows64, options = options
             });
             if (report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded)
                 throw new InvalidOperationException("Windows build failed: " + report.summary.result);
+            // Keep the distributed notices beside the executable and readable offline in About.
+            string directory=System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(output));
+            foreach(var notice in new[]{"LICENSE.md","THIRD_PARTY_NOTICES.md"})
+                System.IO.File.Copy(notice,System.IO.Path.Combine(directory,notice),true);
         }
     }
 }

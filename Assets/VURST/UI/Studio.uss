@@ -30,7 +30,17 @@
 .orientation-gizmo { position: absolute; right: 10px; top: 10px; width: 96px; height: 112px; background-color: rgba(26,29,34,0.94); border-width: 1px; border-color: #424750; border-radius: 6px; }
 .gizmo-projection { position: absolute; bottom: 3px; left: 4px; right: 4px; height: 20px; font-size: 10px; padding: 0; margin: 0; border-width: 1px; border-color: #404651; border-radius: 3px; background-color: #242830; color: #d8dce3; }
 .gizmo-projection:hover { background-color: #394454; color: #ffffff; }
-#status { height: 24px; padding-left: 10px; padding-right: 10px; padding-top: 3px; background-color: #1b1e23; border-top-width: 1px; border-top-color: #333944; font-size: 12px; color: #b8bcc4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Keep status and app information independent; the status may truncate, not the version. */
+.studio-footer { height: 24px; flex-shrink: 0; flex-direction: row; align-items: center; background-color: #1b1e23; border-top-width: 1px; border-top-color: #333944; padding-left: 10px; padding-right: 8px; }
+#status { flex-grow: 1; flex-shrink: 1; min-width: 0; font-size: 12px; color: #b8bcc4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; }
+.app-info-button { flex-shrink: 0; font-size: 11px; color: #b8bcc4; background-color: rgba(0,0,0,0); border-width: 0; margin: 0; padding: 1px 4px; }
+.app-info-button:hover { color: #ffffff; background-color: #333944; }
+.app-info-overlay { position: absolute; left: 0; right: 0; top: 0; bottom: 0; background-color: rgba(9,11,14,0.72); align-items: center; justify-content: center; }
+.app-info-box { width: 560px; max-width: 92%; height: 460px; max-height: 88%; min-height: 0; padding: 16px; background-color: #20242a; border-width: 1px; border-color: #596271; border-radius: 6px; }
+.app-info-title-row { flex-direction: row; align-items: center; margin-bottom: 8px; }
+.app-info-title { flex-grow: 1; -unity-font-style: bold; font-size: 18px; color: #f7f6f2; }
+.app-info-scroll { flex-grow: 1; min-height: 0; margin-top: 10px; }
+.app-info-notices { white-space: normal; font-size: 12px; color: #d6d9df; }
 .diagnostic-row { flex-direction: row; flex-shrink: 0; }
 .camera-debug-panel, .placement-diagram { flex-grow: 1; flex-basis: 0; height: 190px; margin-top: 8px; padding: 8px; background-color: #20242a; border-width: 1px; border-color: #333944; }
 .camera-debug-image { flex-grow: 1; min-height: 0; }

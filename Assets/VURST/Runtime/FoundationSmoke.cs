@@ -69,25 +69,42 @@ namespace Vurst
             Debug.Log("VURST_HEADER_INSPECTOR_PASS: collapse and live indicator states");
             var appInfo=root.Q<Button>("app-info-button");
             var infoDialog=root.Q<VisualElement>("app-info-dialog");
+            var header=root.Q<VisualElement>("brand-group").parent;
+            var drawer=root.Q<VisualElement>("settings-drawer");
+            var splitter=root.Q<VisualElement>("inspector-resize-handle");
+            void ClickSettings(Button button){button.Focus();using var submit=NavigationSubmitEvent.GetPooled();submit.target=button;button.SendEvent(submit);}
             if(Application.productName!="VURST"||root.Q<Label>("brand")?.text!="VURST"||
-                appInfo==null||appInfo.text!=$"v{Application.version} · MIT"||
+                appInfo==null||appInfo.parent!=header||root.Q("studio-footer")!=null||
+                root.Q("studio-tabs")?.parent!=header||splitter==null||
                 infoDialog==null||infoDialog.style.display.value!=DisplayStyle.None)
-            {Fail("Application name/version/license footer missing.");yield break;}
-            appInfo.Focus();yield return null;
-            using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=appInfo;appInfo.SendEvent(submit);}
+            {Fail("Single header, settings entry, inspector splitter or hidden app information invalid.");yield break;}
+            ClickSettings(appInfo);
             for(int i=0;i<3;i++)yield return new WaitForEndOfFrame();
-            var noticeText=root.Q<Label>("app-info-notices")?.text??"";
+            var mitText=root.Q<Label>("app-info-mit")?.text??"";
             if(infoDialog.style.display.value!=DisplayStyle.Flex||
-                !noticeText.Contains("Copyright (c) 2027 NakaKoma and VURST Project contributors")||
-                !noticeText.Contains("Third-party software")||!noticeText.Contains("LINE Seed JP"))
-            {Fail("Bundled MIT or third-party notices missing.");yield break;}
-            var closeInfo=root.Q<Button>("app-info-close");
-            closeInfo.Focus();
-            using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=closeInfo;closeInfo.SendEvent(submit);}
+                root.Q<Label>("app-info-version")?.text!="v"+Application.version||
+                !mitText.Contains("Copyright (c) 2027 NakaKoma and VURST Project contributors"))
+            {Fail("About version or bundled MIT license missing.");yield break;}
+            var noticeTab=root.Q<Button>("settings-notice-tab");
+            ClickSettings(noticeTab);
+            var noticeLabel=root.Q<Label>("app-info-notices");
+            if(!noticeLabel.text.Contains("Third-party software")||!noticeLabel.text.Contains("LINE Seed JP")||
+                root.Q<Button>("settings-notice-entry-0")==null)
+            {Fail("Bundled third-party notices missing.");yield break;}
+            ClickSettings(root.Q<Button>("settings-notice-entry-0"));
+            if(!noticeLabel.text.Contains("Unity")||noticeLabel.text.Contains("LINE Seed JP"))
+            {Fail("Individual notice selection invalid.");yield break;}
+            ClickSettings(root.Q<Button>("settings-notice-full"));
+            if(!noticeLabel.text.Contains("LINE Seed JP")){Fail("Full notice text could not be restored.");yield break;}
+            ClickSettings(root.Q<Button>("settings-general-tab"));
+            var widthControl=root.Q<SliderInt>("settings-inspector-width");widthControl.value=410;
+            if(Mathf.Abs(studio.SnapshotSettings().inspectorWidth-410)>1){Fail("Inspector width setting not applied.");yield break;}
+            widthControl.value=345;
+            var closeInfo=root.Q<Button>("app-info-close");ClickSettings(closeInfo);
             if(infoDialog.style.display.value!=DisplayStyle.None||!appInfo.enabledInHierarchy)
-            {Fail("Application information could not close.");yield break;}
-            Debug.Log($"VURST_APP_INFO_PASS: {Application.productName} {Application.version}, notices, development={Debug.isDebugBuild}");
-            // Verify one logical UI unit per target pixel, with consistent fixed control sizes.
+            {Fail("Settings drawer could not close.");yield break;}
+            Debug.Log($"VURST_APP_INFO_PASS: {Application.productName} {Application.version}, full and individual local notices, settings controls, development={Debug.isDebugBuild}");
+            // Verify one logical UI unit per target pixel, the single header and drawer bounds.
             var scalePanel=ui.panelSettings;
             if(scalePanel.scaleMode!=PanelScaleMode.ConstantPixelSize||Mathf.Abs(scalePanel.scale-1)>.001f)
             {Fail("UI panel still scales by resolution.");yield break;}
@@ -98,18 +115,40 @@ namespace Vurst
                 scalePanel.targetTexture=displayTarget;
                 try{
                     for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
-                    var footer=root.Q<VisualElement>("studio-footer");
-                    var header=root.Q<VisualElement>("brand-group").parent;
                     if(Mathf.Abs(root.worldBound.width-size.x)>2||Mathf.Abs(root.worldBound.height-size.y)>2||
                         Mathf.Abs(header.worldBound.height-39)>1||Mathf.Abs(inspector.worldBound.width-345)>1||
-                        Mathf.Abs(footer.worldBound.height-24)>1||appInfo.worldBound.xMax>footer.worldBound.xMax)
-                    {Fail($"Fixed UI scale/layout mismatch at {size}: {root.worldBound}, header {header.worldBound}, inspector {inspector.worldBound}, footer {footer.worldBound}");yield break;}
+                        appInfo.worldBound.xMax>header.worldBound.xMax||root.Q<Button>("studio-tab-5").worldBound.xMax>root.Q<Button>("header-camera-toggle").worldBound.xMin+1)
+                    {Fail($"Fixed UI scale/layout mismatch at {size}: {root.worldBound}, header {header.worldBound}, inspector {inspector.worldBound}, settings {appInfo.worldBound}");yield break;}
+                    var start=splitter.worldBound.center;var end=start+new Vector2(-60,0);
+                    using(var down=PointerDownEvent.GetPooled(new Event{type=EventType.MouseDown,button=0,mousePosition=start})){down.target=splitter;splitter.SendEvent(down);}
+                    using(var move=PointerMoveEvent.GetPooled(new Event{type=EventType.MouseDrag,button=0,mousePosition=end,delta=end-start})){move.target=splitter;splitter.SendEvent(move);}
+                    using(var up=PointerUpEvent.GetPooled(new Event{type=EventType.MouseUp,button=0,mousePosition=end})){up.target=splitter;splitter.SendEvent(up);}
+                    for(int i=0;i<3;i++)yield return new WaitForEndOfFrame();
+                    if(Mathf.Abs(inspector.worldBound.width-405)>2||Mathf.Abs(studio.SnapshotSettings().inspectorWidth-405)>2)
+                    {Fail($"Inspector drag failed at {size}: {inspector.worldBound.width}");yield break;}
+                    studio.SetInspectorWidth(345);
+                    ClickSettings(appInfo);ClickSettings(noticeTab);
+                    for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
+                    if(drawer.worldBound.xMax>root.worldBound.xMax+1||drawer.worldBound.xMin<0||
+                        Mathf.Abs(drawer.worldBound.yMin-header.worldBound.yMax)>2||
+                        drawer.worldBound.yMax>root.worldBound.yMax+1||
+                        root.Q("app-info-scroll").worldBound.height<100)
+                    {Fail($"Settings drawer layout mismatch at {size}: {drawer.worldBound}");yield break;}
+                    var noticeScroller=root.Q<ScrollView>("app-info-scroll");
+                    if(noticeScroller.verticalScrollerVisibility!=ScrollerVisibility.Hidden){Fail("Notice scrollbar is not compact.");yield break;}
+                    studio.SetInspectorWidth(345);
+                    if(noticeScroller.contentContainer.layout.height>noticeScroller.contentViewport.layout.height+20){
+                        noticeScroller.scrollOffset=new Vector2(0,25);yield return null;
+                        if(noticeScroller.scrollOffset.y<1){Fail("Notice body cannot scroll.");yield break;}
+                        noticeScroller.scrollOffset=Vector2.zero;
+                    }
+                    ClickSettings(closeInfo);
                 }finally{
                     scalePanel.targetTexture=priorScaleTarget;displayTarget.Release();Destroy(displayTarget);
                 }
             }
             for(int i=0;i<4;i++)yield return new WaitForEndOfFrame();
-            Debug.Log("VURST_FIXED_UI_SCALE_PASS: 960x720, 1460x600, 1920x1080, same header/inspector/footer dimensions");
+            Debug.Log("VURST_FIXED_UI_SCALE_PASS: 960x720, 1460x600, 1920x1080, header and inspector fixed pixels, drag resize and settings drawer");
 
             if(!ValidateCameraRestart(studio,root)){Fail("Camera header restart state did not recover.");yield break;}
             Debug.Log("VURST_CAMERA_RESTART_PASS: header ON/OFF/ON, queued cancellation and stop fence");
@@ -586,6 +625,11 @@ namespace Vurst
                 CaptureOverlay("calibration.png");studio.SelectTab(0);
                 for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
                 CaptureOverlay("scene.png");
+                ClickSettings(appInfo);ClickSettings(root.Q<Button>("settings-about-tab"));
+                for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
+                CaptureOverlay("settings-about.png");ClickSettings(noticeTab);
+                for(int i=0;i<8;i++)yield return new WaitForEndOfFrame();
+                CaptureOverlay("settings-notice.png");ClickSettings(closeInfo);
                 studio.SelectTab(1);
                 var previewBaseline=studio.SnapshotSettings();var previewHistory=studio.SnapshotSettings();
                 previewHistory.avatarPath="C:/fixtures/SampleAvatar.vrm";
@@ -1260,7 +1304,7 @@ namespace Vurst
                 var settings=new StudioSettings{
                     avatarPath="fixture.vrm",cameraId="fixture-camera",captureWidth=1280,captureFps=60,
                     sensingEdge=480,sensingFps=15,bodyFps=10,outputWidth=1280,renderFps=120,activeTab=2,
-                    transparent=false,orthographic=true,preview=true,autoFov=false,mirror=true,inspectorVisible=false,
+                    transparent=false,orthographic=true,preview=true,autoFov=false,mirror=true,inspectorVisible=false,inspectorWidth=423,
                     head=false,gaze=false,blink=false,hands=false,background=new Color(.2f,.4f,.6f,1),
                     virtualFocus=new Vector3(.3f,1.4f,.2f),virtualAngles=new Vector3(15,45,5),virtualDistance=2.4f,virtualFov=48,
                     smoothing=12,trackingTuning=new TrackingTuning{head=.11f,gaze=.22f,expression=.33f,torso=.44f,arms=.55f,fingers=.66f,legs=.77f},micGain=19,physicalPosition=new Vector3(8,15,90),physicalAngles=new Vector3(-12,6,3),
@@ -1286,7 +1330,7 @@ namespace Vurst
                 System.IO.File.WriteAllText(testPath,"{\"version\":1,\"sensingFps\":15}");
                 if(StudioSettingsStore.Load(testPath).bodyFps!=15)return false;
                 if(legacy==null||legacy.head!=0||legacy.legs!=0||legacy.gaze!=0)return false;
-                if(partial.captureWidth!=640||partial.activeTab!=5||partial.micGain!=1||partial.outputWidth!=1920)return false;
+                if(partial.captureWidth!=640||partial.activeTab!=5||partial.micGain!=1||partial.outputWidth!=1920||partial.inspectorWidth!=345)return false;
                 return true;
             }
             finally{

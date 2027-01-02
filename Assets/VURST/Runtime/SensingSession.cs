@@ -9,11 +9,17 @@ namespace Vurst
     /// <summary>Optional, in-process provider. Does not start a camera; only explicit frames are consumed.</summary>
     public static class SensingProvider
     {
+        const string BodyProviderType = "Vurst.Sensing.MediaPipeBodySensingService, Vurst.Sensing";
         const string ProviderType = "Vurst.Sensing.MediaPipeSensingService, Vurst.Sensing";
         public static bool IsAvailable(string models) => Type.GetType(ProviderType) != null &&
             File.Exists(Path.Combine(models, "face_landmarker.task")) &&
             File.Exists(Path.Combine(models, "hand_landmarker.task"));
-        public static bool BodyAvailable(string models)=>File.Exists(Path.Combine(models,"pose_landmarker_lite.task"));
+        public static bool BodyAvailable(string models)=>Type.GetType(BodyProviderType)!=null&&File.Exists(Path.Combine(models,"pose_landmarker_lite.task"));
+        public static ISensingService CreateBody(string models,int maxInputEdge=0)
+        {
+            var type=Type.GetType(BodyProviderType)??throw new InvalidOperationException("Install the body provider.");
+            return (ISensingService)Activator.CreateInstance(type,Path.Combine(models,"pose_landmarker_lite.task"),maxInputEdge);
+        }
         public static ISensingService Create(string models,int maxInputEdge=0,bool body=false)
         {
             var type = Type.GetType(ProviderType) ?? throw new InvalidOperationException("Install the optional Sensing package.");
@@ -29,6 +35,19 @@ namespace Vurst
         public double InferenceMilliseconds { get; }
         public long ResultIndex { get; }
         public CameraFrame Source { get; } // Immutable cropped input, retained only with the latest result.
+        public static SensingSample ForPreview(SensingSample face,SensingSample body)
+        {
+            // Never combine observations from different images, even if both are fresh.
+            if(face==null)return body;
+            if(body==null||!ReferenceEquals(face.Source,body.Source)||face.Source==null||
+                face.Frame.Sequence!=body.Frame.Sequence||face.Frame.TimestampSeconds!=body.Frame.TimestampSeconds)return face;
+            var f=face.Frame;
+            return new SensingSample(new SensingFrame(f.Sequence,f.TimestampSeconds,f.FaceLandmarks,f.Expressions,
+                f.Hands,f.HeadRotation,f.LeftEyeGaze,f.RightEyeGaze,body.Frame.Body),face.AspectRatio,
+                Math.Max(face.InferenceMilliseconds,body.InferenceMilliseconds),face.ResultIndex,face.Source);
+        }
+        public static SensingSample Fresh(SensingSample sample,double now,double invalidBefore)
+            =>sample!=null&&sample.Frame.TimestampSeconds>=invalidBefore&&now-sample.Frame.TimestampSeconds<=.75?sample:null;
         public SensingSample(SensingFrame frame,float aspectRatio,double inferenceMilliseconds=0,long resultIndex=0,CameraFrame source=null)
         { Frame=frame ?? throw new ArgumentNullException(nameof(frame)); AspectRatio=aspectRatio;InferenceMilliseconds=inferenceMilliseconds;ResultIndex=resultIndex;Source=source; }
     }
@@ -94,7 +113,7 @@ namespace Vurst
                     }
                     if(input==null)continue;
                     var timer=System.Diagnostics.Stopwatch.StartNew();
-                    if(!service.TryProcess(input,out var frame)||frame==null)continue;
+                    if(!service.TryProcess(input,out var frame)||frame==null||frame.Sequence!=input.Sequence||frame.TimestampSeconds!=input.TimestampSeconds)continue;
                     double inferenceMs=timer.Elapsed.TotalMilliseconds;
                     float aspect=(input.RotationDegrees==90||input.RotationDegrees==270)
                         ? (float)input.Height/input.Width : (float)input.Width/input.Height;
@@ -102,7 +121,7 @@ namespace Vurst
                     {
                         if(!_active)break;
                         _latest=new SensingSample(frame,aspect,inferenceMs,++_resultIndex,input);
-                        _status=$"Face: {(frame.HasFace ? "yes" : "no")} / Hands: {frame.Hands.Count}";
+                        _status=service.Descriptor.Capability=="sensing.body"?$"Pose: {(frame.HasBody ? "yes" : "no")}":$"Face: {(frame.HasFace ? "yes" : "no")} / Hands: {frame.Hands.Count}";
                     }
                 }
             }

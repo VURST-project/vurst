@@ -170,6 +170,7 @@ namespace Vurst
         bool WantsFaceCorrespondence=>_activeTab==3&&(_faceCorrespondenceToggle?.value??false);
         Label _cameraPreviewTitle,_comparisonStatus,_trackingPreviewData;
         Toggle _trackingPreviewToggle;
+        DropdownField _trackingPreviewChannel;
         TrackingPreviewOverlay _trackingPreviewOverlay;
         double _nextTrackingReadout;
         SensingSample _shownTrackingSample;
@@ -935,7 +936,7 @@ namespace Vurst
             _contextTips.Attach(side,_sensingResolution,"推論画像の長辺の上限。小さくすると負荷は下がります。");
             var sensingRate=Choice(side,"推論FPS",new[]{"10","15","30","60"},2);_sensingRateChoice=sensingRate;
             sensingRate.RegisterValueChangedCallback(_=>{_sensingRate=SensingRates[sensingRate.index];_nextSensingSubmit=0;});
-            _bodyRateChoice=Choice(side,"Body FPS",new[]{"10","15","30","60"},2);
+            _bodyRateChoice=Choice(side,"ボディFPS",new[]{"10","15","30","60"},2);
             _bodyRateChoice.RegisterValueChangedCallback(_=>{_bodyRate=SensingRates[_bodyRateChoice.index];_nextBodySubmit=0;});
             _sensing=new SensingSession(()=>SensingProvider.Create(_models,_sensingEdge));
             _sensingAvailable=()=>SensingProvider.IsAvailable(_models);
@@ -1027,6 +1028,8 @@ namespace Vurst
             _trackingPreviewToggle=new Toggle("検出点"){name="tracking-preview-toggle",value=true,tooltip="推論に使った画像と検出点・適用値をローカル表示"};
             previewHeader.Add(_trackingPreviewToggle);_cameraDebugPanel.Add(previewHeader);
             _trackingPreviewToggle.RegisterValueChangedCallback(_=>RefreshCameraPreview(true));
+            _trackingPreviewChannel=Choice(previewHeader,"",new[]{"顔・手","ボディ"},0);
+            _trackingPreviewChannel.RegisterValueChangedCallback(_=>RefreshCameraPreview(true));
             _cameraDebugImage=new Image{scaleMode=ScaleMode.ScaleToFit};_cameraDebugImage.AddToClassList("camera-debug-image");
             var previewBody=new VisualElement();previewBody.AddToClassList("tracking-preview-body");_cameraDebugPanel.Add(previewBody);
             _cameraPreviewSurface=new VisualElement();_cameraPreviewSurface.AddToClassList("camera-preview-surface");previewBody.Add(_cameraPreviewSurface);
@@ -1574,7 +1577,10 @@ namespace Vurst
             // the applied avatar pose always share the current result rather than a newer image.
             if(WantsTrackingPreview&&trackingActive&&_capture?.LatestFrame!=null&&now-_capture.LatestFrame.TimestampSeconds<=1)
             {
-                if(!TryShowTrackingPreview(SensingSample.ForPreview(sample,SensingSample.Fresh(_bodySensing?.Latest,now,_cropChangedAt)),_smoothedFace,now)&&_shownTrackingSample==null)RefreshCameraPreview();
+                var freshBody=SensingSample.Fresh(_bodySensing?.Latest,now,_cropChangedAt);
+                // Inspect either exact source. Mix landmarks only if both inference results share the same image.
+                var preview=_trackingPreviewChannel?.index==1?freshBody:SensingSample.ForPreview(sample,freshBody);
+                if(!TryShowTrackingPreview(preview,_smoothedFace,now)&&_shownTrackingSample==null)RefreshCameraPreview();
             }
             else if(_shownTrackingSample!=null){ClearTrackingPreview();RefreshCameraPreview(true);}
             if(WantsFaceCorrespondence){
